@@ -18,7 +18,8 @@ import {
   ShieldCheck,
   AlertCircle,
   Wallet,
-  MessageSquare
+  MessageSquare,
+  HandCoins
 } from 'lucide-react';
 
 export const TrashPage: React.FC = () => {
@@ -31,7 +32,7 @@ export const TrashPage: React.FC = () => {
   } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense' | 'future_purchase' | 'savings_group' | 'wallet' | 'comment'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense' | 'future_purchase' | 'savings_group' | 'wallet' | 'comment' | 'debt'>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [now, setNow] = useState(new Date());
 
@@ -99,6 +100,12 @@ export const TrashPage: React.FC = () => {
           colorClass: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/25',
           label: language === 'ar' ? 'محفظة مالية' : 'Wallet'
         };
+      case 'debt':
+        return {
+          icon: HandCoins,
+          colorClass: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25',
+          label: language === 'ar' ? 'دين' : 'Debt'
+        };
       case 'comment':
         return {
           icon: MessageSquare,
@@ -122,7 +129,7 @@ export const TrashPage: React.FC = () => {
     if (item.originalType === 'comment') {
       return language === 'ar' ? `تعليق مضاف بواسطة ${d.userName || 'مستخدم'}` : `Comment by ${d.userName || 'User'}`;
     }
-    return d.title || d.name || '';
+    return d.title || d.name || d.person || '';
   };
 
   const getDisplayDetails = (item: any) => {
@@ -222,6 +229,7 @@ export const TrashPage: React.FC = () => {
             { id: 'future_purchase', label: isRTL ? 'قائمة الأمنيات' : 'Wishlist' },
             { id: 'savings_group', label: isRTL ? 'الجمعيات' : 'Savings' },
             { id: 'wallet', label: isRTL ? 'المحافظ' : 'Wallets' },
+            { id: 'debt', label: isRTL ? 'الديون' : 'Debts' },
             { id: 'comment', label: isRTL ? 'التعليقات' : 'Comments' },
           ].map((flt) => (
             <button

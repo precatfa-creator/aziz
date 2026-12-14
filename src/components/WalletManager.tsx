@@ -57,6 +57,8 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
   const [color, setColor] = useState("slate");
   // New wallets are cash; ticking marks a card (money on it, cash withdrawn from it).
   const [isCard, setIsCard] = useState(false);
+  // Hiding a card and excluding its money from the total are two decisions.
+  const [countInTotal, setCountInTotal] = useState(true);
 
   // ConfirmModal states
   const [confirmModalState, setConfirmModalState] = useState<{
@@ -218,6 +220,7 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
     setCurrency("LYD");
     setColor("slate");
     setIsCard(false);
+    setCountInTotal(true);
     setShowAddForm(false);
   };
 
@@ -228,6 +231,7 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
     setCurrency(wallet.currency);
     setColor(wallet.color || "slate");
     setIsCard(wallet.isCard !== false);
+    setCountInTotal(wallet.countInTotal !== false);
     setShowAddForm(true);
   };
 
@@ -248,9 +252,10 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
           "Wallet",
           undefined,
           isCard,
+          countInTotal,
         );
       } else {
-        await addWallet(name, numBalance, currency, color, "Wallet", isCard);
+        await addWallet(name, numBalance, currency, color, "Wallet", isCard, countInTotal);
       }
       resetForm();
     } catch (error) {
@@ -605,6 +610,26 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
                     )}
                   </span>
                 </label>
+
+                <label className="sm:col-span-2 flex items-start gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 cursor-pointer has-[:checked]:border-emerald-500 dark:has-[:checked]:border-emerald-400/70 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand-teal">
+                  <input
+                    type="checkbox"
+                    checked={countInTotal}
+                    onChange={(e) => setCountInTotal(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-pointer"
+                  />
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                      <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                      {language === "ar" ? "تُحسب في الرصيد الكلي" : "Counts toward the total"}
+                    </span>
+                    <span className="block mt-0.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                      {language === "ar"
+                        ? "إخفاء المحفظة من الرئيسية لا يخرج أموالها من إجمالي ثروتك. أزل التحديد لاستبعادها من الإجمالي أيضاً."
+                        : "Hiding a wallet from the dashboard does not remove its money from your net worth. Untick to exclude it from the total as well."}
+                    </span>
+                  </span>
+                </label>
               </div>
 
               <div className="flex justify-end gap-3 pt-2">
@@ -702,7 +727,9 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
                         wallet.currency,
                         wallet.color || "slate",
                         wallet.icon || "wallet",
-                        !wallet.isHidden
+                        !wallet.isHidden,
+                        wallet.isCard !== false,
+                        wallet.countInTotal !== false,
                       );
                     }}
                     className="p-1 text-slate-500 hover:text-brand-teal dark:text-slate-400 dark:hover:text-brand-teal rounded-lg cursor-pointer transition-colors"
@@ -758,6 +785,24 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
                     {wallet.isCard === false ? <Banknote className="w-2.5 h-2.5" /> : <CreditCard className="w-2.5 h-2.5" />}
                     {wallet.isCard === false ? (language === "ar" ? "نقد" : "Cash") : (language === "ar" ? "بطاقة" : "Card")}
                   </span>
+                  {wallet.countInTotal === false && (
+                    <span
+                      className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400"
+                      title={language === "ar" ? "مستبعدة من الرصيد الكلي" : "Excluded from the total balance"}
+                    >
+                      <EyeOff className="w-2.5 h-2.5" />
+                      {language === "ar" ? "خارج الإجمالي" : "Not in total"}
+                    </span>
+                  )}
+                  {wallet.isHidden && wallet.countInTotal !== false && (
+                    <span
+                      className="inline-flex items-center gap-0.5 rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-slate-500 dark:text-slate-400"
+                      title={language === "ar" ? "مخفية من الرئيسية لكنها محسوبة في الإجمالي" : "Hidden from the dashboard but still counted in the total"}
+                    >
+                      <Eye className="w-2.5 h-2.5" />
+                      {language === "ar" ? "مخفية، محسوبة" : "Hidden, counted"}
+                    </span>
+                  )}
                   <p className="text-[10px] text-slate-400 font-bold">
                     {language === "ar" ? "الافتتاحي: " : "Initial: "}
                     {wallet.initialBalance.toLocaleString()}{" "}

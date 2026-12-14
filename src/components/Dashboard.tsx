@@ -17,7 +17,9 @@ import {
   DollarSign, 
   PlusCircle, 
   FileText,
-  BadgeAlert
+  BadgeAlert,
+  HandCoins,
+  AlertTriangle
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -31,6 +33,7 @@ import {
   Cell 
 } from 'recharts';
 import { isSpending, walletTotals } from '../lib/walletBalance';
+import { debtSummary } from '../lib/debtTotals';
 
 export interface DashboardProps {
   setCurrentTab?: (tab: string) => void;
@@ -50,6 +53,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
     addIncome,
     addExpense,
     wallets,
+    debts,
     setSelectedCompartmentFilter
   } = useApp();
 
@@ -117,15 +121,28 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
     // Per currency and per compartment, so the card/cash split converts at the
     // same rate the total does and the two parts always add up to it.
     const sum = { LYD: { onCard: 0, inCash: 0 }, USD: { onCard: 0, inCash: 0 } };
-    
+    let hidden = 0;
+
     wallets.forEach(w => {
-      if (w.isHidden) return; // Exclude hidden wallets
+      // Hiding a wallet only removes its card from the overview. Its money is
+      // still the user's unless the wallet was explicitly opted out of the
+      // total, which is the separate `countInTotal` switch.
+      if (w.countInTotal === false) return;
 
       // `total`, not `onCard`: cash withdrawn from a card is still money you own,
       // so net worth must count it even though the card itself reads zero. And
       // one bucket per currency the wallet holds, because a wallet that
       // exchanged part of its balance now contributes to both sides at once.
-      walletTotals(w, incomes, expenses).forEach((bal) => {
+      // Balances use every row, historical included: the ledger screen and the
+      // wallets screen already do, and excluding imported opening activity here
+      // was what made the two totals disagree.
+      walletTotals(w, allIncomes, allExpenses).forEach((bal) => {
+        if (activeCurrency === 'MERGED') {
+          const value = getMergedLYD(bal.total, bal.currency);
+          if (w.isHidden) hidden += value;
+        } else if (bal.currency === activeCurrency && w.isHidden) {
+          hidden += bal.total;
+        }
         sum[bal.currency].onCard += bal.onCard;
         sum[bal.currency].inCash += bal.inCash;
       });
@@ -137,11 +154,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
         : sum[activeCurrency as 'LYD' | 'USD'][part];
     const onCard = pick('onCard');
     const inCash = pick('inCash');
-    return { total: onCard + inCash, onCard, inCash };
+    return { total: onCard + inCash, onCard, inCash, hidden };
   };
 
   const stats = getTotals();
-  const { total: walletsBalance, onCard: balanceOnCard, inCash: balanceInCash } = getWalletsBalance();
+  const { total: walletsBalance, onCard: balanceOnCard, inCash: balanceInCash, hidden: hiddenWalletsBalance } = getWalletsBalance();
+  const debtsSummary = debtSummary(debts, allIncomes, allExpenses);
 
   // Combine trans for recent list
   const recentTransactions = [
@@ -160,7 +178,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
       monthMap[m] = { income: 0, expense: 0 };
     });
 
-    incomes.forEach(i => {
+    earnings.forEach(i => {
       const month = i.date.substring(0, 7);
       const val = activeCurrency === 'MERGED' ? getMergedLYD(i.amount, i.currency) : (i.currency === activeCurrency ? i.amount : 0);
       if (monthMap[month]) monthMap[month].income += val;
@@ -353,6 +371,19 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
                 ))}
               </div>
             )}
+            {hiddenWalletsBalance !== 0 && (
+              <button
+                type="button"
+                onClick={() => setCurrentTab?.('wallets')}
+                className="-mx-1.5 px-1.5 py-0.5 rounded-lg text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+              >
+                {language === 'ar' ? 'منها' : 'of which'}{' '}
+                <span className="text-slate-700 dark:text-slate-200 font-mono">
+                  {formatMoney(hiddenWalletsBalance, activeCurrency)}
+                </span>{' '}
+                {language === 'ar' ? 'في محافظ مخفية' : 'in hidden wallets'}
+              </button>
+            )}
           </div>
           <div className={`w-12 h-12 rounded-2xl flex items-center justify-center relative z-10 ${walletsBalance >= 0 ? 'bg-brand-teal/20 text-teal-600 dark:bg-brand-teal/10 dark:text-brand-teal' : 'bg-red-50 dark:bg-red-950/45 text-red-500'}`}>
             <Wallet className="w-6 h-6" />
@@ -395,7 +426,58 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
         </div>
       </div>
 
-      {/* 3. Action Buttons & Quick entry */}
+      {/* 3. Debts at a glance: only open obligations, per currency. */}
+      {(debtsSummary.openCount > 0 || debtsSummary.overdueCount > 0) && (
+        <button
+          type="button"
+          onClick={() => setCurrentTab?.('debts')}
+          className="w-full text-start glass-card rounded-3xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:shadow-lg transition-all cursor-pointer border border-transparent hover:border-brand-teal/20"
+        >
+          <div className="flex items-center gap-3">
+            <span className="w-11 h-11 rounded-2xl bg-brand-teal/10 text-brand-teal flex items-center justify-center shrink-0">
+              <HandCoins className="w-5 h-5" />
+            </span>
+            <div>
+              <span className="block text-xs font-black text-slate-800 dark:text-slate-100">
+                {language === 'ar' ? 'الديون المفتوحة' : 'Open debts'}
+              </span>
+              <span className="block mt-0.5 text-[10px] font-bold text-slate-400">
+                {debtsSummary.openCount} {language === 'ar' ? 'دين مفتوح' : 'open debt(s)'}
+                {debtsSummary.overdueCount > 0 && (
+                  <span className="inline-flex items-center gap-1 text-rose-500 ms-2">
+                    <AlertTriangle className="w-3 h-3" />
+                    {debtsSummary.overdueCount} {language === 'ar' ? 'متأخر' : 'overdue'}
+                  </span>
+                )}
+              </span>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs font-bold">
+            <span className="text-slate-500 dark:text-slate-400">
+              {language === 'ar' ? 'لي' : 'Owed to me'}{' '}
+              <span className="text-emerald-600 dark:text-emerald-400 font-mono">
+                {formatMoney(debtsSummary.owedToMe.LYD, 'LYD')}
+              </span>{' '}
+              <span className="text-slate-300 dark:text-slate-700">/</span>{' '}
+              <span className="text-emerald-600 dark:text-emerald-400 font-mono">
+                {formatMoney(debtsSummary.owedToMe.USD, 'USD')}
+              </span>
+            </span>
+            <span className="text-slate-500 dark:text-slate-400">
+              {language === 'ar' ? 'عليّ' : 'I owe'}{' '}
+              <span className="text-rose-500 font-mono">
+                {formatMoney(debtsSummary.iOwe.LYD, 'LYD')}
+              </span>{' '}
+              <span className="text-slate-300 dark:text-slate-700">/</span>{' '}
+              <span className="text-rose-500 font-mono">
+                {formatMoney(debtsSummary.iOwe.USD, 'USD')}
+              </span>
+            </span>
+          </div>
+        </button>
+      )}
+
+      {/* 4. Action Buttons & Quick entry */}
       <div className="driver-tour-quick-actions bg-white/70 dark:bg-slate-900/40 p-5 rounded-3xl border border-slate-100/80 dark:border-slate-850/60 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">

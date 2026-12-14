@@ -18,6 +18,7 @@ import { CategoryManager } from './CategoryManager';
 import { Reports } from './Reports';
 import { Settings } from './Settings';
 import { WalletManager } from './WalletManager';
+import { DebtManager } from './DebtManager';
 import { TrashPage } from './TrashPage';
 import { Coins, Loader2, Bell, Info, Trash2, CheckCheck, Languages, Sun, Moon } from 'lucide-react';
 import { AboutModal } from './AboutModal';
@@ -66,6 +67,7 @@ export const Layout: React.FC = () => {
         'savingsGroups',
         'projects',
         'wallets',
+        'debts',
         'dashboard',
         'transactions',
         'categories',
@@ -178,6 +180,8 @@ export const Layout: React.FC = () => {
         return <Projects />;
       case 'wallets':
         return <WalletManager setCurrentTab={setCurrentTab} />;
+      case 'debts':
+        return <DebtManager />;
       case 'categories':
         return <CategoryManager />;
       case 'reports':

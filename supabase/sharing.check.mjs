@@ -260,4 +260,59 @@ await as(V2, 'viewer', async () => {
   assert.equal((await db.query(`select * from public.viewer_wallet_transactions('${W1}')`)).rows.length, 0);
 });
 
+// Replay with a partially recovered legacy expense. Preserve the ledger and
+// the original principal without inventing a repayment date.
+await db.exec(`insert into expenses(user_id, amount, original_amount, currency, title, date, wallet_id, is_due)
+  values ('${O}',60,100,'LYD','Legacy','2026-04-01','${W1}',true)`);
+const migration = readFileSync(`${repo}/supabase/migrations/20261214140000_debts.sql`, 'utf8');
+await db.exec(migration);
+await db.exec(migration);
+const one = async sql => (await db.query(sql)).rows[0];
+assert.deepEqual(await one(`select d.amount, d.legacy_repaid, e.amount as ledger from debts d
+  join expenses e on e.debt_id=d.id where d.person='Legacy'`),
+  {amount:'100', legacy_repaid:'40', ledger:'60'});
+assert.equal((await one('select count(*) as n from debts')).n, 1);
+
+await as(O, null, async () => {
+  const incomeCat = (await one("select id from categories where type='income' limit 1")).id;
+  const due = (await one(`insert into expenses(user_id,amount,currency,title,date,wallet_id,is_due,expense_kind)
+    values ('${O}',80,'LYD','Pending','2026-04-01','${W1}',true,'cash_spend') returning id`)).id;
+  const recover = amount => db.exec(`select recover_due('${due}',${amount},'2026-05-01','${incomeCat}','Recovery')`);
+  await recover(30);
+  await rejects(recover(60), 'over-recovery');
+  assert.deepEqual(await one(`select amount,recovered_amount,is_due from expenses where id='${due}'`),
+    {amount:'80',recovered_amount:'30',is_due:true});
+  await recover(50);
+  assert.equal((await one(`select is_due from expenses where id='${due}'`)).is_due,false);
+  assert.equal((await one(`select sum(amount) paid from incomes where date='2026-05-01'
+    and wallet_id='${W1}' and income_kind='cash' and currency='LYD'`)).paid,'80');
+
+  for (const lending of [true,false]) {
+    const [principal, repayment, direction] = lending ? ['expenses','incomes','owed_to_me'] : ['incomes','expenses','i_owe'];
+    const id = (await one(`select save_debt(null,'Test',100,'${W1}',null,null,'${direction}','LYD',
+      '2026-04-01','${lending ? cat : incomeCat}') id`)).id;
+    const status = async () => (await one(`select status from debts where id='${id}'`)).status;
+    await db.exec(`select save_debt('${id}','Test',90,'${W2}',null,null)`);
+    assert.deepEqual(await one(`select amount,wallet_id from ${principal} where debt_id='${id}'`),
+      {amount:'90',wallet_id:W2});
+    const pay = amount => db.exec(`insert into ${repayment}(user_id,amount,currency,title,date,wallet_id,debt_id,debt_role)
+      values ('${O}',${amount},'LYD','Paid','2026-05-01','${W1}','${id}','repayment')`);
+    await pay(40);
+    assert.equal(await status(),'open');
+    await rejects(pay(60),'overpayment');
+    await pay(50);
+    assert.equal(await status(),'settled');
+    await db.exec(`select move_to_trash('debt','${id}','Owner')`);
+    await db.exec(`select restore_from_trash(id) from trash where original_id='${id}'`);
+    assert.equal(await status(),'settled');
+    assert.equal((await one(`select count(*) n from ${repayment} where debt_id='${id}'`)).n,2);
+    await db.exec(`delete from ${repayment} where debt_id='${id}' and amount=50`);
+    assert.equal(await status(),'open');
+  }
+});
+await as(V, 'viewer', async () => {
+  assert.equal((await db.query('select * from debts')).rows.length,0);
+  await rejects(db.exec(`insert into debts(user_id,person,amount,direction,currency)
+    values ('${O}','Other',1,'i_owe','USD')`),'foreign debt insert');
+});
 console.log('sharing.check: all assertions passed');

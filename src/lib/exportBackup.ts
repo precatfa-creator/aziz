@@ -6,6 +6,7 @@
 import type { AzizBackup } from './restoreBackup';
 import type {
   Category,
+  Debt,
   Expense,
   FuturePurchase,
   Income,
@@ -25,6 +26,7 @@ export interface BackupInput {
   categories: Category[];
   incomes: Income[];
   expenses: Expense[];
+  debts: Debt[];
   plannedPurchases: FuturePurchase[];
   savingsGroups: SavingsGroup[];
   projects: Project[];
@@ -57,6 +59,7 @@ export function buildBackup(data: BackupInput): AzizBackup {
     categories: data.categories,
     incomes: data.incomes,
     expenses: data.expenses,
+    debts: data.debts,
     plannedPurchases: data.plannedPurchases,
     savingsGroups: data.savingsGroups,
     projects: data.projects,
@@ -70,6 +73,7 @@ export function backupCounts(backup: AzizBackup) {
     categories: backup.categories?.length || 0,
     incomes: backup.incomes?.length || 0,
     expenses: backup.expenses?.length || 0,
+    debts: backup.debts?.length || 0,
     plannedPurchases: backup.plannedPurchases?.length || 0,
     savingsGroups: backup.savingsGroups?.length || 0,
     projects: backup.projects?.length || 0,

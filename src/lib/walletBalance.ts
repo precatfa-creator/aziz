@@ -90,10 +90,14 @@ export const inCompartment = (
  * A withdrawal moves money between one wallet's own compartments and a transfer
  * moves it between wallets or currencies. Neither is spending, so neither
  * belongs in a spending total, a spending chart, or an overspending alert. A
- * part paid outside the app (gold, say) is recorded for reference only.
+ * part paid outside the app (gold, say) is recorded for reference only. A
+ * refunded expense is money that came back, so it is not spending either.
  */
 export const isSpending = (e: Expense): boolean =>
-  kindOf(e) !== 'cash_withdrawal' && !e.transferId && !e.externalSource;
+  !e.isRefunded &&
+  kindOf(e) !== 'cash_withdrawal' &&
+  !e.transferId &&
+  !e.externalSource;
 
 /**
  * The income mirror of `isSpending`. An opening row restates a balance rather
@@ -133,6 +137,10 @@ export function walletBalance(
   let outCash = 0;
   for (const e of expenses) {
     if (!mine(e)) continue;
+    // A refunded row moves nothing. `mapExpense` already writes its amount as
+    // zero, but the calculation refuses to rely on that: a raw row, a restored
+    // backup or a future mapper must not silently re-deduct the money.
+    if (e.isRefunded) continue;
     const kind = kindOf(e);
     // A transfer still leaves the compartment `expenseKind` names — it just
     // leaves as a movement rather than as spending, so it needs its own

@@ -14,6 +14,7 @@ import {
   Settings as SettingsIcon, 
   Layers,
   Wallet,
+  HandCoins,
   Trash2,
   Briefcase
 } from 'lucide-react';
@@ -56,6 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, setCurrentTab }) =
     { id: 'savingsGroups', label: t.savingsGroups, icon: Users },
     { id: 'projects', label: t.projects, icon: Briefcase },
     { id: 'wallets', label: language === 'ar' ? 'المحافظ' : 'Wallets', icon: Wallet },
+    { id: 'debts', label: language === 'ar' ? 'الديون' : 'Debts', icon: HandCoins },
     { id: 'dashboard', label: t.dashboard, icon: BarChart3 },
     { id: 'transactions', label: language === 'ar' ? 'العمليات' : 'Ledger', icon: Layers },
     { id: 'categories', label: t.categories, icon: Tags },
