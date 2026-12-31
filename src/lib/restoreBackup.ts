@@ -19,6 +19,7 @@ export interface AzizBackup {
   categories?: any[];
   incomes?: any[];
   expenses?: any[];
+  debts?: any[];
   plannedPurchases?: any[];
   savingsGroups?: any[];
   projects?: any[];
@@ -29,6 +30,7 @@ export interface RestoreResult {
   categories: number;
   incomes: number;
   expenses: number;
+  debts: number;
   plannedPurchases: number;
   savingsGroups: number;
   projects: number;
@@ -65,16 +67,18 @@ export async function restoreBackup(
   const walletMap = new Map<string, string>();
   const categoryMap = new Map<string, string>();
   const projectMap = new Map<string, string>();
+  const debtMap = new Map<string, string>();
   const newId = () => crypto.randomUUID();
 
   (backup.wallets || []).forEach((w) => walletMap.set(w.id, newId()));
   (backup.categories || []).forEach((c) => categoryMap.set(c.id, newId()));
   (backup.projects || []).forEach((p) => projectMap.set(p.id, newId()));
+  (backup.debts || []).forEach((d) => debtMap.set(d.id, newId()));
 
   // --- Clear existing rows, FK-safe order (children before parents) ---
   // Detach the profile's wallet ref first so wallets can be deleted.
   await supabase.from('profiles').update({ default_expense_wallet_id: null }).eq('id', userId);
-  for (const table of ['comments', 'trash', 'future_purchases', 'incomes', 'expenses', 'savings_groups', 'projects', 'notifications', 'categories', 'wallets']) {
+  for (const table of ['comments', 'trash', 'future_purchases', 'incomes', 'expenses', 'debts', 'savings_groups', 'projects', 'notifications', 'categories', 'wallets']) {
     const { error } = await supabase.from(table).delete().eq('user_id', userId);
     if (error) throw new Error(`clear ${table}: ${error.message}`);
   }
@@ -89,8 +93,12 @@ export async function restoreBackup(
     color: w.color || 'slate',
     icon: w.icon || 'Wallet',
     is_hidden: !!w.isHidden,
+    // Backups made before the setting existed hold wallets that all counted.
+    count_in_total: w.countInTotal ?? true,
     // Backups made before the setting existed hold wallets that were all cards.
     is_card: w.isCard ?? true,
+    // Wallets are listed oldest first, so a restore must not reset their age.
+    ...(w.createdAt ? { created_at: new Date(w.createdAt).toISOString() } : {}),
   }));
   await insertChunked(supabase, 'wallets', walletRows);
 
@@ -149,6 +157,23 @@ export async function restoreBackup(
   // Drop this and every restored row falls out of its project.
   const mapProjectId = (id?: string) => (id ? projectMap.get(id) || null : null);
 
+  // --- Debts (before the ledger rows that point at them) ---
+  const debtRows = (backup.debts || []).map((d) => ({
+    id: debtMap.get(d.id),
+    user_id: userId,
+    direction: d.direction,
+    person: d.person,
+    legacy_repaid: d.legacyRepaid ?? 0,
+    amount: d.amount ?? 0,
+    currency: d.currency,
+    due_date: d.dueDate || null,
+    status: d.status || 'open',
+    notes: d.notes || null,
+  }));
+  await insertChunked(supabase, 'debts', debtRows);
+  const mapDebtId = (id?: string): string | null =>
+    id && debtMap.has(id) ? debtMap.get(id)! : null;
+
   // --- Incomes ---
   // Both legs of a transfer must land on the same new id, or the pair becomes
   // two unrelated rows and the money appears to have been earned and spent
@@ -187,6 +212,8 @@ export async function restoreBackup(
     category_name: t.categoryName || null,
     transfer_id: mapTransferId(t.transferId),
     hidden_from_viewers: t.hiddenFromViewers ?? null,
+    debt_id: mapDebtId(t.debtId),
+    debt_role: mapDebtId(t.debtId) ? t.debtRole || null : null,
     project_id: mapProjectId(t.projectId),
     ...(t.projectSettled ? { project_settled: true } : {}),
     // Drop this and cash that was received comes back on the card.
@@ -211,6 +238,7 @@ export async function restoreBackup(
     is_historical: t.isHistorical ?? null,
     category_name: t.categoryName || null,
     original_amount: t.originalAmount ?? null,
+    recovered_amount: t.recoveredAmount ?? 0,
     is_refunded: t.isRefunded ?? null,
     refunded_at: t.refundedAt || null,
     is_due: t.isDue ?? null,
@@ -221,6 +249,8 @@ export async function restoreBackup(
     // income: the same money reported as both earned and spent.
     transfer_id: mapTransferId(t.transferId),
     hidden_from_viewers: t.hiddenFromViewers ?? null,
+    debt_id: mapDebtId(t.debtId),
+    debt_role: mapDebtId(t.debtId) ? t.debtRole || null : null,
     // Remapped like transfer ids, so restoring twice gives two separate purchases.
     split_id: mapSplitId(t.splitId),
     external_source: t.externalSource || null,
@@ -284,6 +314,7 @@ export async function restoreBackup(
     categories: categoryRows.length,
     incomes: incomeRows.length,
     expenses: expenseRows.length,
+    debts: debtRows.length,
     plannedPurchases: purchaseRows.length,
     savingsGroups: groupRows.length,
     projects: projectRows.length,

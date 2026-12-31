@@ -48,13 +48,13 @@ export interface WalletBalance {
   total: number;
   /** How much has come off the card in total — spending, withdrawals, transfers out. */
   cardConsumption: number;
-  /** Money genuinely gone. Withdrawals move it, transfers move it; neither spends it. */
+  /** Money genuinely gone. Withdrawals, transfers and loans move it; none spends it. */
   actualSpending: number;
-  /** Money genuinely earned. Opening rows and transfers in are not earnings. */
+  /** Money genuinely earned. Opening rows, transfers in and debt money are not earnings. */
   totalIncomes: number;
-  /** Arrived from another wallet or another currency of this one. */
+  /** Arrived without being earned: from another wallet or currency, or through a debt. */
   transferIn: number;
-  /** Left for another wallet or another currency of this one. */
+  /** Left without being spent: to another wallet or currency, or through a debt. */
   transferOut: number;
   /** Real earnings minus real spending: `totalIncomes - actualSpending`. */
   diff: number;
@@ -90,17 +90,28 @@ export const inCompartment = (
  * A withdrawal moves money between one wallet's own compartments and a transfer
  * moves it between wallets or currencies. Neither is spending, so neither
  * belongs in a spending total, a spending chart, or an overspending alert. A
- * part paid outside the app (gold, say) is recorded for reference only.
+ * part paid outside the app (gold, say) is recorded for reference only. A
+ * refunded expense is money that came back, so it is not spending either. Money
+ * lent out is still owed to you, and paying back a loan only returns what was
+ * never yours, so both sides of a debt stay out too.
  */
 export const isSpending = (e: Expense): boolean =>
-  kindOf(e) !== 'cash_withdrawal' && !e.transferId && !e.externalSource;
+  !e.isRefunded &&
+  kindOf(e) !== 'cash_withdrawal' &&
+  !e.transferId &&
+  !e.debtRole &&
+  !e.externalSource;
 
 /**
  * The income mirror of `isSpending`. An opening row restates a balance rather
  * than adding to it, and the receiving half of a transfer is money that was
- * already owned a moment earlier under a different name.
+ * already owned a moment earlier under a different name. Borrowed money has to
+ * go back, and a repaid loan was yours all along: neither is earned.
  */
-export const isEarning = (i: Income): boolean => !i.isOpening && !i.transferId;
+export const isEarning = (i: Income): boolean => !i.isOpening && !i.transferId && !i.debtRole;
+
+/** Whether a wallet is part of the total: a hidden one never is. */
+export const countsInTotal = (w: Wallet): boolean => !w.isHidden && w.countInTotal !== false;
 
 export function walletBalance(
   wallet: Wallet,
@@ -121,7 +132,7 @@ export function walletBalance(
   let inCashIn = 0;
   for (const i of incomes) {
     if (!mine(i) || i.isOpening) continue;
-    if (i.transferId) transferIn += i.amount;
+    if (i.transferId || i.debtRole) transferIn += i.amount;
     else earned += i.amount;
     if (i.incomeKind === 'cash') inCashIn += i.amount;
   }
@@ -133,14 +144,19 @@ export function walletBalance(
   let outCash = 0;
   for (const e of expenses) {
     if (!mine(e)) continue;
+    // A refunded row moves nothing. `mapExpense` already writes its amount as
+    // zero, but the calculation refuses to rely on that: a raw row, a restored
+    // backup or a future mapper must not silently re-deduct the money.
+    if (e.isRefunded) continue;
     const kind = kindOf(e);
-    // A transfer still leaves the compartment `expenseKind` names — it just
-    // leaves as a movement rather than as spending, so it needs its own
+    // A transfer or a loan still leaves the compartment `expenseKind` names — it
+    // just leaves as a movement rather than as spending, so it needs its own
     // accumulator. Folding it into `spend` would reduce the balance correctly
     // and inflate `actualSpending` while doing it.
+    const moved = !!e.transferId || !!e.debtRole;
     if (kind === 'cash_withdrawal') drawn += e.amount;
-    else if (kind === 'cash_spend') e.transferId ? (outCash += e.amount) : (cashSpend += e.amount);
-    else e.transferId ? (outCard += e.amount) : (spend += e.amount);
+    else if (kind === 'cash_spend') moved ? (outCash += e.amount) : (cashSpend += e.amount);
+    else moved ? (outCard += e.amount) : (spend += e.amount);
   }
 
   // Deliberately unclamped: onCard + inCash then equals

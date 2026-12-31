@@ -65,17 +65,20 @@ const input = {
     { id: 'c2', userId: 'u1', name: 'راتب / Salary', type: 'income', color: 'emerald', icon: 'Coins', isArchived: false, parentId: 'c1', createdAt: now },
   ],
   incomes: [
-    { id: 'i1', userId: 'u1', amount: 1200, currency: 'LYD', title: 'Salary', date: '2026-01-01', categoryId: 'c2', walletId: 'w1', notes: 'monthly', projectId: 'pr1', createdAt: now, updatedAt: now },
+    { id: 'i1', userId: 'u1', amount: 20, currency: 'LYD', title: 'Salary', date: '2026-01-01', categoryId: 'c2', walletId: 'w1', notes: 'monthly', projectId: 'pr1', debtId: 'd1', debtRole: 'repayment', createdAt: now, updatedAt: now },
     { id: 'i2', userId: 'u1', amount: 100, currency: 'USD', title: 'صرافة', date: '2026-01-04', categoryId: 'c2', walletId: 'w1', transferId: 'tr1', incomeKind: 'cash', createdAt: now, updatedAt: now },
   ],
   expenses: [
-    { id: 'e1', userId: 'u1', amount: 40, currency: 'LYD', title: 'Lunch', date: '2026-01-02', categoryId: 'c1', walletId: 'w1', isRefunded: false, hiddenFromViewers: true, splitId: 's1', projectId: 'pr1', projectSettled: true, createdAt: now, updatedAt: now },
+    { id: 'e1', userId: 'u1', amount: 40, currency: 'LYD', title: 'Lunch', date: '2026-01-02', categoryId: 'c1', walletId: 'w1', isRefunded: false, hiddenFromViewers: true, splitId: 's1', projectId: 'pr1', projectSettled: true, debtId: 'd1', debtRole: 'principal', createdAt: now, updatedAt: now },
     { id: 'e2', userId: 'u1', amount: 500, currency: 'LYD', title: 'سحب نقدي', date: '2026-01-03', categoryId: 'c1', walletId: 'w1', expenseKind: 'cash_withdrawal', createdAt: now, updatedAt: now },
     { id: 'e3', userId: 'u1', amount: 912, currency: 'LYD', title: 'صرافة', date: '2026-01-04', categoryId: 'c1', walletId: 'w1', transferId: 'tr1', createdAt: now, updatedAt: now },
     { id: 'e4', userId: 'u1', amount: 900, currency: 'LYD', title: 'Lunch', date: '2026-01-02', categoryId: 'c1', splitId: 's1', externalSource: 'Gold', createdAt: now, updatedAt: now },
   ],
   plannedPurchases: [
     { id: 'p1', userId: 'u1', itemName: 'Laptop', expectedPrice: 3000, currency: 'LYD', priority: 'high', categoryId: 'c1', isPurchased: false, createdAt: now, updatedAt: now },
+  ],
+  debts: [
+    { id: 'd1', userId: 'u1', direction: 'owed_to_me', person: 'Ali', amount: 50, legacyRepaid: 10, currency: 'LYD', dueDate: '2026-02-01', status: 'open', notes: 'lent', createdAt: now, updatedAt: now },
   ],
   savingsGroups: [
     { id: 'g1', userId: 'u1', name: 'Jamiya', currency: 'LYD', totalAmount: 6000, numMembers: 6, paymentPerMember: 1000, paymentCycle: 'monthly', startDate: '2026-01-01', members: [], receivingOrder: [], isArchived: false, createdAt: now, updatedAt: now },
@@ -102,6 +105,7 @@ assert.deepEqual(result, {
   categories: 2,
   incomes: 2,
   expenses: 4,
+  debts: 1,
   plannedPurchases: 1,
   savingsGroups: 1,
   projects: 2,
@@ -113,7 +117,7 @@ assert.equal(inserted.wallets[0].name, 'Cash');
 assert.equal(inserted.wallets[0].initial_balance, 500);
 assert.equal(inserted.wallets[0].user_id, 'u2');
 assert.equal(inserted.incomes[0].title, 'Salary');
-assert.equal(inserted.incomes[0].amount, 1200);
+assert.equal(inserted.incomes[0].amount, 20);
 assert.equal(inserted.expenses[0].amount, 40);
 // A withdrawal that restores without its kind comes back as real spending and
 // silently takes the cash it produced off the wallet's total.
@@ -146,8 +150,23 @@ assert.equal(inserted.incomes[0].income_kind, undefined, 'a card income must res
 assert.equal(inserted.expenses[0].hidden_from_viewers, true, 'hidden-from-viewers flag lost on restore');
 assert.equal(inserted.expenses[1].hidden_from_viewers, null);
 assert.equal(inserted.wallets[0].is_card, true, 'a pre-setting backup wallet must restore as a card');
+assert.equal(inserted.wallets[0].count_in_total, true, 'a pre-setting backup wallet must keep counting');
 assert.equal(inserted.future_purchases[0].item_name, 'Laptop');
 assert.equal(inserted.savings_groups[0].total_amount, 6000);
+
+// A debt and the ledger rows linked to it must keep pointing at each other
+// after the ids are remapped. A debt restored without its rows (or the reverse)
+// would lose what was repaid and silently reopen a settled obligation.
+const debtId = inserted.debts[0].id;
+assert.notEqual(debtId, 'd1', 'debt id was reused rather than remapped');
+assert.equal(inserted.debts[0].legacy_repaid, 10);
+assert.equal(inserted.debts[0].person, 'Ali');
+assert.equal(inserted.debts[0].due_date, '2026-02-01');
+assert.equal(inserted.expenses[0].debt_id, debtId, 'principal row lost its debt');
+assert.equal(inserted.expenses[0].debt_role, 'principal');
+assert.equal(inserted.incomes[0].debt_id, debtId, 'repayment row lost its debt');
+assert.equal(inserted.incomes[0].debt_role, 'repayment');
+assert.equal(inserted.expenses[1].debt_id, null, 'an ordinary expense joined a debt');
 
 // Foreign keys were remapped to the new uuids, not left pointing at old ids.
 const walletId = inserted.wallets[0].id;

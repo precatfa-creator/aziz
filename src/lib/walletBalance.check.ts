@@ -230,10 +230,21 @@ const income = (amount: number, extra: object = {}) =>
   assert.strictEqual(Number((912 / stored).toFixed(2)), 9.12);
 }
 
+// A refunded expense returns the money on the refunder's terms: it contributes
+// nothing to the wallet or to spending, even if a raw row still carries an
+// amount (mapExpense normally zeroes it first).
+{
+  const b = walletBalance(card, [], [expense(2000), expense(800, undefined, 'w1', { isRefunded: true })]);
+  assert.strictEqual(b.total, 500, 'the refunded row must not stay deducted');
+  assert.strictEqual(b.actualSpending, 2000);
+  assert.strictEqual(b.cardConsumption, 2000, 'the refunded row never came off the card');
+}
+
 // The aggregate filters both screens rely on.
 assert.strictEqual(isSpending(expense(500, 'cash_withdrawal')), false);
 assert.strictEqual(isSpending(expense(500, 'cash_spend')), true);
 assert.strictEqual(isSpending(expense(500)), true);
+assert.strictEqual(isSpending(expense(500, undefined, 'w1', { isRefunded: true })), false);
 assert.strictEqual(isSpending(expense(500, undefined, 'w1', { transferId: 't1' })), false);
 assert.strictEqual(
   isSpending(expense(500, 'cash_spend', 'w1', { transferId: 't1' })),
@@ -321,6 +332,16 @@ assert.strictEqual(inCompartment(expense(500, 'cash_spend'), 'expense', 'cash'),
   const b = walletBalance(card, [], [gold, expense(5600, undefined, 'w1', { splitId: 's1' })]);
   assert.strictEqual(b.onCard, 2500 - 5600);
   assert.strictEqual(b.actualSpending, 5600);
+}
+
+// A repayment arrives in a later period while the whole expense remains.
+{
+  const due = expense(100, 'wallet_spend', 'w1', { isDue: true, recoveredAmount: 40 });
+  const back = income(40, { date: '2026-08-01' });
+  const balance = walletBalance(card, [back], [due]);
+  assert.equal(balance.actualSpending, 100);
+  assert.equal(balance.totalIncomes, 40);
+  assert.equal(balance.total, 2440);
 }
 
 console.log('walletBalance.check.ts: all assertions passed');

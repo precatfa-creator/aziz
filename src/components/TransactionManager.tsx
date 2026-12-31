@@ -195,6 +195,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
   );
   
   // Due Recovery Modal state
+  const dueRemaining = (row: { amount: number; recoveredAmount?: number }) => Math.max(0, roundMoney(row.amount - (row.recoveredAmount ?? 0)));
   const [recoverDueId, setRecoverDueId] = useState<string | null>(null);
   const [recoverDueAmount, setRecoverDueAmount] = useState("");
   const [recoverDueMax, setRecoverDueMax] = useState(0);
@@ -235,8 +236,8 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
     if (!editingId) {
       if (transactionType === "expense") {
         if (profile?.defaultExpenseWalletId) {
-          const existsAndActive = wallets.some(w => w.id === profile.defaultExpenseWalletId && !w.isHidden);
-          if (existsAndActive) {
+          const exists = wallets.some(w => w.id === profile.defaultExpenseWalletId);
+          if (exists) {
             setWalletId(profile.defaultExpenseWalletId);
             const matchedWallet = wallets.find(w => w.id === profile.defaultExpenseWalletId);
             if (matchedWallet) {
@@ -244,7 +245,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
             }
           }
         }
-      } else {
+      } else if (transactionType !== "exchange") {
         setWalletId("");
       }
     }
@@ -357,6 +358,43 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
   // Stored to 2dp, so the derived rate stays reproducible from the two legs.
   const exchangeToAmount = exchangeResult === null ? null : roundMoney(exchangeResult);
 
+  // Picking a wallet sets the form currency to that wallet's primary currency.
+  // A user can still switch it back deliberately; that writes the amount into a
+  // second currency bucket inside the same wallet, which is why the form warns
+  // instead of silently accepting it.
+  const selectedWallet = wallets.find((w) => w.id === walletId);
+  const walletCurrencyMismatch =
+    transactionType !== "exchange" &&
+    !!selectedWallet &&
+    selectedWallet.currency !== currency;
+
+  const pickWallet = (wallet: { id: string; currency: "LYD" | "USD" }) => {
+    setWalletId(wallet.id);
+    setCurrency(wallet.currency);
+  };
+
+  /**
+   * Turns the mismatch warning into an action: opens the exchange tab in the
+   * direction that moves the wallet's own currency into the currency the user
+   * tried to type, at the saved display rate. The typed amount is converted, so
+   * the number they meant stays the number they get.
+   */
+  const startExchangeForWalletCurrency = () => {
+    if (!selectedWallet) return;
+    const typed = parseFloat(amount);
+    if (Number.isFinite(typed) && typed > 0) {
+      setAmount(
+        String(roundMoney(convertAmount(typed, currency, selectedWallet.currency, exchangeRate))),
+      );
+    }
+    setCurrency(selectedWallet.currency);
+    setExchangeRateInput(String(exchangeRate));
+    setEditingId(null);
+    setTransactionType("exchange");
+    setSelectedCatId("");
+    setTypedCategoryQuery("");
+  };
+
   // Picking a drained card that still holds withdrawn cash pre-selects "paid
   // from cash", because there is nothing left on the card to spend. Only a
   // suggestion — the kind is stored on the row, never re-derived from the
@@ -420,7 +458,6 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
     if (kind === "cash_withdrawal") return [];
     const out: SplitSource[] = [];
     for (const w of wallets) {
-      if (w.isHidden) continue;
       const { onCard, inCash, total } = walletStats(w, currency);
       const sides: [ExpenseKind, number][] =
         w.isCard === false ? [["wallet_spend", total]] : [["wallet_spend", onCard], ["cash_spend", inCash]];
@@ -1678,6 +1715,41 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                 )}
               </div>
 
+              {/* A wallet is not a currency converter. If the user deliberately
+                  keeps a different currency after picking the wallet, say where
+                  that money will live and offer the exchange instead. */}
+              {walletCurrencyMismatch && selectedWallet && (
+                <div className="rounded-2xl border border-amber-500/25 bg-amber-500/5 dark:bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                    <p className="text-[11px] font-bold text-amber-700 dark:text-amber-300 leading-relaxed">
+                      {language === "ar"
+                        ? `المحفظة «${selectedWallet.name}» عملتها الأساسية ${selectedWallet.currency}. بهذا المبلغ ستُسجّل حركة بالـ${currency} داخل رصيد ${currency} منفصل فيها، لا في رصيدها الأساسي.`
+                        : `“${selectedWallet.name}” is a ${selectedWallet.currency} wallet. This entry will live in a separate ${currency} bucket inside it, not in its primary balance.`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 sm:ms-auto shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setCurrency(selectedWallet.currency)}
+                      className="px-3 py-2 rounded-xl text-[10px] font-black bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-850 cursor-pointer transition-colors"
+                    >
+                      {language === "ar"
+                        ? `استخدم ${selectedWallet.currency}`
+                        : `Use ${selectedWallet.currency}`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={startExchangeForWalletCurrency}
+                      className="px-3 py-2 rounded-xl text-[10px] font-black bg-amber-500 text-white hover:bg-amber-600 cursor-pointer transition-colors flex items-center gap-1.5"
+                    >
+                      <ArrowRightLeft className="w-3 h-3" />
+                      {language === "ar" ? "صرافة بسعر الصرف" : "Exchange at the rate"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* CORE DETAILS ROW (Title & Categories) */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 
@@ -1913,9 +1985,8 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                 {!createAndTopupWallet && (() => {
                   const activeWallets = wallets.filter(w => {
                     if (w.id === walletId) return true;
-                    // For income transactions, allow selecting archived (empty/hidden) wallets
+                    // For income transactions, allow selecting archived (empty) wallets
                     if (transactionType === "income") return true;
-                    if (w.isHidden) return false;
                     if (getWalletCurrentBalance(w) <= 0) return false;
                     return true;
                   });
@@ -1945,7 +2016,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
 
                       const card = (w: any, onPick: () => void) => {
                         const isSelected = walletId === w.id;
-                        const isArchived = getWalletCurrentBalance(w) <= 0 || w.isHidden;
+                        const isArchived = getWalletCurrentBalance(w) <= 0;
                         return (
                           <button
                             key={w.id}
@@ -1996,7 +2067,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                         // off-screen in RTL on phones, where that tile sits on the left.
                         <div ref={walletSelectDropdownRef} className="space-y-3">
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                            {displayed.map((w) => card(w, () => setWalletId(w.id)))}
+                            {displayed.map((w) => card(w, () => pickWallet(w)))}
 
                             {isMany && (
                               <button
@@ -2049,7 +2120,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-h-80 overflow-y-auto">
                                       {rest.map((w) =>
                                         card(w, () => {
-                                          setWalletId(w.id);
+                                          pickWallet(w);
                                           setWalletSelectDropdownOpen(false);
                                           setWalletSearchQuery("");
                                         }),
@@ -3361,7 +3432,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                           {/* Refund and due are meaningless on a withdrawal, and
                               refunding one zeroes its amount — which would delete
                               the cash it produced. */}
-                          {tx.type === "expense" && !parts && !(tx as any).externalSource && !(tx as any).isRefunded && (tx as any).expenseKind !== "cash_withdrawal" && !(tx as any).transferPair && (
+                          {tx.type === "expense" && !tx.debtId && !parts && !(tx as any).externalSource && !(tx as any).isRefunded && (tx as any).expenseKind !== "cash_withdrawal" && !(tx as any).transferPair && (
                             <button
                               onClick={() => toggleExpenseDue(tx.id, !(tx as any).isDue)}
                               className={`p-2 rounded-xl transition-colors cursor-pointer border ${(tx as any).isDue ? 'bg-rose-50 text-rose-500 border-rose-200/50 hover:bg-rose-100 dark:bg-rose-950/30 dark:border-rose-900/30 dark:hover:bg-rose-900/50' : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-rose-500 border-transparent hover:border-rose-500/10'}`}
@@ -3370,7 +3441,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                               <Wallet className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {tx.type === "expense" && !parts && !(tx as any).externalSource && (tx as any).expenseKind !== "cash_withdrawal" && !(tx as any).transferPair && (
+                          {tx.type === "expense" && !tx.debtId && !parts && !(tx as any).externalSource && (tx as any).expenseKind !== "cash_withdrawal" && !(tx as any).transferPair && (
                              <button
                                onClick={() => toggleExpenseRefund(tx.id, !(tx as any).isRefunded)}
                                className={`p-2 rounded-xl transition-colors cursor-pointer border ${(tx as any).isRefunded ? 'bg-amber-50 text-amber-500 border-amber-200/50 hover:bg-amber-100 dark:bg-amber-950/30 dark:border-amber-900/30 dark:hover:bg-amber-900/50' : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-amber-500 border-transparent hover:border-amber-500/10'}`}
@@ -3399,7 +3470,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                               silently restate a rate the other leg still
                               contradicts. Delete the pair and re-enter it. */}
                           {/* A split purchase is edited part by part, from its list above. */}
-                          {!(tx as any).transferPair && !parts && (
+                          {!tx.debtId && !(tx as any).transferPair && !parts && (
                             <button
                               onClick={() => handleEditClick(tx)}
                               className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 rounded-xl transition-colors cursor-pointer border border-transparent hover:border-white/20"
@@ -3408,6 +3479,9 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          {tx.debtRole === "principal" ? (
+                            <span className="text-xs text-slate-500">{language === "ar" ? "التعديل من الديون" : "Edit in Debts"}</span>
+                          ) : (
                           <button
                             onClick={() => {
                               showConfirm(
@@ -3438,6 +3512,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -3678,7 +3753,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                   {language === 'ar' ? 'المستحقات (مطلوبة من الآخرين)' : 'Dues (Owed to you)'}
                 </h3>
                 <span className="text-xs font-black bg-rose-50 text-rose-500 px-3 py-1.5 rounded-xl border border-rose-100 dark:bg-rose-950/20 dark:border-rose-900/30">
-                  {language === 'ar' ? 'الإجمالي المتبقي:' : 'Remaining Total:'} {expenses.filter(e => e.isDue && !e.isRefunded && e.currency === globalCurrency).reduce((acc, curr) => acc + curr.amount, 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} {globalCurrency === 'LYD' ? t.lydSymbol : t.usdSymbol}
+                  {language === 'ar' ? 'الإجمالي المتبقي:' : 'Remaining Total:'} {expenses.filter(e => e.isDue && !e.isRefunded && e.currency === globalCurrency).reduce((acc, curr) => acc + dueRemaining(curr), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} {globalCurrency === 'LYD' ? t.lydSymbol : t.usdSymbol}
                 </span>
               </div>
               
@@ -3702,30 +3777,30 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                           </div>
                         </div>
                         <div className="flex flex-col items-end gap-1">
-                          {(exp as any).originalAmount && (exp as any).originalAmount > exp.amount ? (
+                          {!!exp.recoveredAmount ? (
                             <div className="flex flex-col items-end text-[11px] font-bold bg-slate-50 dark:bg-slate-800/50 p-2 rounded-xl w-full min-w-[140px] border border-slate-100 dark:border-slate-700/50">
                               <div className="flex justify-between w-full text-slate-500 mb-1">
                                 <span>{language === 'ar' ? 'الكلي:' : 'Total:'}</span>
                                 <span className="line-through decoration-rose-500/50 decoration-2 ml-2">
-                                  {((exp as any).originalAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                  {exp.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                                 </span>
                               </div>
                               <div className="flex justify-between w-full text-emerald-600 dark:text-emerald-400 mb-1">
                                 <span>{language === 'ar' ? 'المُسترد:' : 'Recovered:'}</span>
                                 <span className="ml-2">
-                                  {(((exp as any).originalAmount) - exp.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                  {exp.recoveredAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                                 </span>
                               </div>
                               <div className="flex justify-between w-full text-rose-600 dark:text-rose-400 border-t border-slate-200 dark:border-slate-700 pt-1 mt-1">
                                 <span>{language === 'ar' ? 'الباقي:' : 'Remaining:'}</span>
                                 <span className="ml-2">
-                                  {exp.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {exp.currency === 'LYD' ? t.lydSymbol : t.usdSymbol}
+                                  {dueRemaining(exp).toLocaleString(undefined, { minimumFractionDigits: 2 })} {exp.currency === 'LYD' ? t.lydSymbol : t.usdSymbol}
                                 </span>
                               </div>
                             </div>
                           ) : (
                             <span className="font-black text-rose-600 dark:text-rose-400 text-base">
-                              {exp.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {exp.currency === 'LYD' ? t.lydSymbol : t.usdSymbol}
+                              {dueRemaining(exp).toLocaleString(undefined, { minimumFractionDigits: 2 })} {exp.currency === 'LYD' ? t.lydSymbol : t.usdSymbol}
                             </span>
                           )}
                         </div>
@@ -3734,7 +3809,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                         <button
                           onClick={() => {
                             setRecoverDueId(exp.id);
-                            const rem = exp.amount;
+                            const rem = dueRemaining(exp);
                             setRecoverDueMax(rem);
                             setRecoverDueAmount(rem.toString());
                           }}
@@ -4189,7 +4264,12 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                   onClick={async () => {
                     const amount = Number(recoverDueAmount);
                     if (amount > 0 && recoverDueId) {
-                      await recoverDue(recoverDueId, amount);
+                      try {
+                        await recoverDue(recoverDueId, amount);
+                      } catch {
+                        alert(language === "ar" ? "تعذر تسجيل الاسترداد. تحقق من الرصيد المتبقي." : "Recovery failed. Check the outstanding amount.");
+                        return;
+                      }
                       setRecoverDueId(null);
                     }
                   }}

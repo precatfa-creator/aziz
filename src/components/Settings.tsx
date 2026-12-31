@@ -53,6 +53,7 @@ export const Settings: React.FC = () => {
     wallets,
     incomes,
     expenses,
+    debts,
     plannedPurchases,
     savingsGroups,
     projects,
@@ -111,8 +112,8 @@ export const Settings: React.FC = () => {
           const r = await restoreBackup(backup, user.id, supabase);
           setRestoreMessage(
             language === 'ar'
-              ? `تمت الاستعادة: ${r.wallets} محفظة، ${r.categories} تصنيف، ${r.incomes} دخل، ${r.expenses} مصروف. جاري إعادة التحميل...`
-              : `Restored: ${r.wallets} wallets, ${r.categories} categories, ${r.incomes} incomes, ${r.expenses} expenses. Reloading...`,
+              ? `تمت الاستعادة: ${r.wallets} محفظة، ${r.categories} تصنيف، ${r.incomes} دخل، ${r.expenses} مصروف، ${r.debts} دين. جاري إعادة التحميل...`
+              : `Restored: ${r.wallets} wallets, ${r.categories} categories, ${r.incomes} incomes, ${r.expenses} expenses, ${r.debts} debts. Reloading...`,
           );
           setTimeout(() => window.location.reload(), 1500);
         } catch (err: any) {
@@ -171,16 +172,17 @@ export const Settings: React.FC = () => {
       categories: allCategories,
       incomes: inlinedIncomes,
       expenses: inlinedExpenses,
+      debts,
       plannedPurchases,
       savingsGroups,
       projects: inlinedProjects,
     });
     const c = backupCounts(backup);
-    downloadBackup(backup);
+    if (!(await downloadBackup(backup))) return;
     setBackupMessage(
       language === 'ar'
-        ? `تم تنزيل النسخة: ${c.wallets} محفظة، ${c.categories} تصنيف، ${c.incomes} دخل، ${c.expenses} مصروف، ${c.plannedPurchases} مشترى مخطط، ${c.savingsGroups} جمعية، ${c.projects} مشروع.`
-        : `Backup downloaded: ${c.wallets} wallets, ${c.categories} categories, ${c.incomes} incomes, ${c.expenses} expenses, ${c.plannedPurchases} planned purchases, ${c.savingsGroups} savings groups, ${c.projects} projects.`,
+        ? `تم تنزيل النسخة: ${c.wallets} محفظة، ${c.categories} تصنيف، ${c.incomes} دخل، ${c.expenses} مصروف، ${c.debts} دين، ${c.plannedPurchases} مشترى مخطط، ${c.savingsGroups} جمعية، ${c.projects} مشروع.`
+        : `Backup downloaded: ${c.wallets} wallets, ${c.categories} categories, ${c.incomes} incomes, ${c.expenses} expenses, ${c.debts} debts, ${c.plannedPurchases} planned purchases, ${c.savingsGroups} savings groups, ${c.projects} projects.`,
     );
   };
 

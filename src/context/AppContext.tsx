@@ -22,15 +22,29 @@ import {
   Wallet,
   TransactionComment,
   TrashItem,
+  Debt,
 } from "../types";
 import type { ExpenseKind, IncomeKind } from "../lib/walletBalance";
 import { translations } from "../translations";
 import { PROJECT_FILES_BUCKET } from "../lib/projectFiles";
 import { RECEIPTS_BUCKET } from "../lib/receiptStorage";
+import { debtTotals, localDateString } from "../lib/debtTotals";
 
 function logSupabaseError(error: unknown, context: string) {
   console.error(`Supabase error [${context}]:`, error);
 }
+
+/**
+ * The ledger categories debt rows use. They are seeded by the debts migration
+ * and re-created here if a user deleted or renamed one, so a debt can always be
+ * filed without asking the user to pick a category.
+ */
+const DEBT_CATEGORIES = {
+  lending: { name: "إقراض / Lending", type: "expense" as const, color: "slate" },
+  debt_repayment: { name: "تحصيل ديون / Debt Repayment", type: "income" as const, color: "teal" },
+  borrowing: { name: "اقتراض / Borrowing", type: "income" as const, color: "amber" },
+  debt_payment: { name: "سداد ديون / Debt Payment", type: "expense" as const, color: "slate" },
+};
 
 // ---------------------------------------------------------------------------
 // Row -> app-type mappers. Postgres snake_case -> the camelCase shapes the
@@ -90,6 +104,8 @@ function mapIncome(row: any): Income {
     transferId: row.transfer_id || undefined,
     incomeKind: row.income_kind || undefined,
     hiddenFromViewers: !!row.hidden_from_viewers,
+    debtId: row.debt_id || undefined,
+    debtRole: row.debt_role || undefined,
     projectId: row.project_id || undefined,
     projectSettled: !!row.project_settled,
   };
@@ -104,6 +120,7 @@ function mapExpense(row: any): Expense {
       row.original_amount !== null && row.original_amount !== undefined
         ? Number(row.original_amount)
         : Number(row.amount),
+    recoveredAmount: Number(row.recovered_amount || 0),
     isRefunded: !!row.is_refunded,
     refundedAt: row.refunded_at || undefined,
     isDue: !!row.is_due,
@@ -124,6 +141,8 @@ function mapExpense(row: any): Expense {
     splitId: row.split_id || undefined,
     externalSource: row.external_source || undefined,
     hiddenFromViewers: !!row.hidden_from_viewers,
+    debtId: row.debt_id || undefined,
+    debtRole: row.debt_role || undefined,
     projectId: row.project_id || undefined,
     projectSettled: !!row.project_settled,
   };
@@ -217,7 +236,29 @@ function mapWallet(row: any): Wallet {
     color: row.color || "slate",
     icon: row.icon || "Wallet",
     isHidden: row.is_hidden,
+    countInTotal: row.count_in_total !== false,
     isCard: row.is_card !== false,
+    createdAt: new Date(row.created_at),
+    updatedAt: new Date(row.updated_at),
+  };
+}
+
+/** Oldest first. The database returns rows in storage order, which editing changes. */
+const byCreation = (a: Wallet, b: Wallet) =>
+  a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id);
+
+function mapDebt(row: any): Debt {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    direction: row.direction,
+    person: row.person,
+    legacyRepaid: Number(row.legacy_repaid || 0),
+    amount: Number(row.amount),
+    currency: row.currency,
+    dueDate: row.due_date || undefined,
+    status: row.status,
+    notes: row.notes || "",
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),
   };
@@ -259,6 +300,7 @@ type RealtimeTable =
   | "notifications"
   | "wallets"
   | "comments"
+  | "debts"
   | "trash";
 
 const REALTIME_TABLES: RealtimeTable[] = [
@@ -272,6 +314,7 @@ const REALTIME_TABLES: RealtimeTable[] = [
   "notifications",
   "wallets",
   "comments",
+  "debts",
   "trash",
 ];
 
@@ -343,6 +386,19 @@ export interface ExpenseLeg {
   externalSource?: string;
 }
 
+/** What the debt form collects before the context writes the principal row. */
+export interface DebtInput {
+  direction: "owed_to_me" | "i_owe";
+  person: string;
+  amount: number;
+  currency: "LYD" | "USD";
+  dueDate?: string;
+  notes?: string;
+  /** The wallet the money actually left (lent) or arrived in (borrowed). */
+  walletId: string;
+  date: string;
+}
+
 interface AppContextProps {
   user: SupabaseUser | null;
   profile: UserProfile | null;
@@ -361,6 +417,7 @@ interface AppContextProps {
   wallets: Wallet[];
   comments: TransactionComment[];
   trashItems: TrashItem[];
+  debts: Debt[];
 
   // Translation Helper
   t: typeof translations.en;
@@ -475,6 +532,7 @@ interface AppContextProps {
     color: string,
     icon: string,
     isCard?: boolean,
+    countInTotal?: boolean,
   ) => Promise<string>;
   updateWallet: (
     id: string,
@@ -485,8 +543,26 @@ interface AppContextProps {
     icon: string,
     isHidden?: boolean,
     isCard?: boolean,
+    countInTotal?: boolean,
   ) => Promise<void>;
   deleteWallet: (id: string) => Promise<void>;
+
+  // Debt CRUD. A debt always writes its principal as a real ledger row, so the
+  // money actually left or arrived in the chosen wallet.
+  addDebt: (input: DebtInput) => Promise<string>;
+  updateDebt: (
+    id: string,
+    fields: {
+      person?: string;
+      amount?: number;
+      dueDate?: string | null;
+      notes?: string | null;
+      walletId?: string;
+    },
+  ) => Promise<void>;
+  deleteDebt: (id: string) => Promise<void>;
+  repayDebt: (id: string, amount: number, walletId?: string, date?: string, notes?: string) => Promise<void>;
+  writeOffDebt: (id: string, writtenOff: boolean) => Promise<void>;
 
   // Future Purchase CRU
   addFuturePurchase: (
@@ -667,6 +743,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [projects, setProjects] = useState<Project[]>([]);
   const [notifications, setNotifications] = useState<JamiyaNotification[]>([]);
   const [wallets, setWallets] = useState<Wallet[]>([]);
+  const [debts, setDebts] = useState<Debt[]>([]);
   const [comments, setComments] = useState<TransactionComment[]>([]);
   const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
   const [selectedWalletFilter, setSelectedWalletFilter] = useState<string>("");
@@ -723,6 +800,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       walletsRes,
       commentsRes,
       trashRes,
+      debtsRes,
     ] = await Promise.all([
       supabase.from("categories").select("*"),
       supabase.from("incomes").select("*"),
@@ -734,6 +812,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       supabase.from("wallets").select("*"),
       supabase.from("comments").select("*"),
       supabase.from("trash").select("*"),
+      supabase.from("debts").select("*"),
     ]);
 
     if (categoriesRes.error) logSupabaseError(categoriesRes.error, "categories/list");
@@ -763,7 +842,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       );
 
     if (walletsRes.error) logSupabaseError(walletsRes.error, "wallets/list");
-    else setWallets((walletsRes.data || []).map(mapWallet));
+    else setWallets((walletsRes.data || []).map(mapWallet).sort(byCreation));
 
     if (commentsRes.error) logSupabaseError(commentsRes.error, "comments/list");
     else
@@ -779,6 +858,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         (trashRes.data || [])
           .map(mapTrash)
           .sort((x, y) => y.deletedAt.getTime() - x.deletedAt.getTime()),
+      );
+
+    if (debtsRes.error) logSupabaseError(debtsRes.error, "debts/list");
+    else
+      setDebts(
+        (debtsRes.data || [])
+          .map(mapDebt)
+          .sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime()),
       );
   };
 
@@ -856,7 +943,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         );
         break;
       case "wallets":
-        setWallets(rows.map(mapWallet));
+        setWallets(rows.map(mapWallet).sort(byCreation));
         break;
       case "comments":
         setComments(
@@ -864,6 +951,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             .map(mapComment)
             .sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime()),
         );
+        break;
+      case "debts":
+        setDebts(rows.map(mapDebt));
         break;
       case "trash":
         setTrashItems(
@@ -903,6 +993,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     setProjects([]);
     setNotifications([]);
     setWallets([]);
+    setDebts([]);
     setComments([]);
     setTrashItems([]);
   };
@@ -1465,6 +1556,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       if (error) throw error;
 
       setIncomes((prev) => prev.filter((i) => i.id !== id));
+      if (item.debtId) await refreshRealtimeTable("debts", user.id);
       await trashTransferSibling(item.transferId, "income");
       await refetchOne("trash", mapTrash, setTrashItems, (a, b) => b.deletedAt.getTime() - a.deletedAt.getTime());
 
@@ -1721,6 +1813,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       if (error) throw error;
 
       setExpenses((prev) => prev.filter((e) => e.id !== id));
+      if (item.debtId) await refreshRealtimeTable("debts", user.id);
       await trashTransferSibling(item.transferId, "expense");
       await trashSplitSiblings(item.splitId, id);
       await refetchOne("trash", mapTrash, setTrashItems, (a, b) => b.deletedAt.getTime() - a.deletedAt.getTime());
@@ -1798,36 +1891,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
+  /**
+   * Finds the seeded debt category, or creates it when the user removed it.
+   * The names are the same bilingual ones the migration seeds, so both sides
+   * agree no matter which created it first.
+   */
+  const getOrCreateDebtCategory = async (
+    key: keyof typeof DEBT_CATEGORIES,
+  ): Promise<string> => {
+    const spec = DEBT_CATEGORIES[key];
+    const existing = categories.find((c) => c.name === spec.name && c.type === spec.type);
+    if (existing) return existing.id;
+    return addCategory(spec.name, spec.type, spec.color, "HandCoins");
+  };
+
+  /**
+   * Recovering a due expense is a repayment, not an edit to the past.
+   *
+   * The original expense keeps its amount and its month. The money that comes
+   * back is a real income row dated now, in the same wallet and currency, and
+   * `recovered_amount` records how much of the due has been repaid. That keeps
+   * the original month's spending honest while the wallet balance still rises by
+   * exactly what was received.
+   */
   const recoverDue = async (id: string, paidAmount: number) => {
     const exp = expenses.find((e) => e.id === id);
-    if (!exp) return;
+    if (!exp || exp.isRefunded) return;
 
-    const currentAmount = exp.amount;
-    const originalAmount = exp.originalAmount || currentAmount;
-    const newAmount = Math.max(0, currentAmount - paidAmount);
-
-    const payload: Record<string, any> = {
-      amount: newAmount,
-      original_amount: originalAmount,
-    };
-    if (newAmount <= 0) {
-      payload.is_due = false;
-      payload.is_refunded = true;
-      payload.refunded_at = new Date().toISOString();
+    const recovered = exp.recoveredAmount || 0;
+    const outstanding = Math.max(0, exp.amount - recovered);
+    if (!(paidAmount > 0 && paidAmount <= Number(outstanding.toFixed(2)))) {
+      throw new Error("Invalid recovery amount");
     }
+    const paid = paidAmount;
 
     try {
-      const { data, error } = await supabase
-        .from("expenses")
-        .update(payload)
-        .eq("id", id)
-        .select()
-        .single();
+      const categoryId = await getOrCreateDebtCategory("debt_repayment");
+      const { error } = await supabase.rpc("recover_due", {
+        p_id: id, p_amount: paid, p_date: localDateString(), p_category: categoryId,
+        p_title: language === "ar" ? `استرداد مستحق: ${exp.title}` : `Due recovery: ${exp.title}`,
+      });
       if (error) throw error;
-      const updated = mapExpense(data);
-      setExpenses((prev) => prev.map((e) => (e.id === id ? updated : e)));
+      await Promise.all([refreshRealtimeTable("expenses", user!.id), refreshRealtimeTable("incomes", user!.id)]);
     } catch (e) {
-      logSupabaseError(e, `expenses/${id}`);
+      logSupabaseError(e, `expenses/${id}/recover`);
+      throw e;
     }
   };
 
@@ -2455,6 +2563,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     icon: string,
     // New wallets are cash unless the user says they're a card.
     isCard = false,
+    countInTotal = true,
   ): Promise<string> => {
     if (!user) throw new Error("Unauthorized");
     const { data, error } = await supabase
@@ -2468,6 +2577,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         icon,
         is_hidden: false,
         is_card: isCard,
+        count_in_total: countInTotal,
       })
       .select()
       .single();
@@ -2489,6 +2599,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     icon: string,
     isHidden?: boolean,
     isCard?: boolean,
+    countInTotal?: boolean,
   ) => {
     try {
       const updates: Record<string, any> = {
@@ -2500,6 +2611,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       };
       if (isHidden !== undefined) updates.is_hidden = isHidden;
       if (isCard !== undefined) updates.is_card = isCard;
+      if (countInTotal !== undefined) updates.count_in_total = countInTotal;
       const { data, error } = await supabase
         .from("wallets")
         .update(updates)
@@ -2542,6 +2654,199 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
+  // DEBT OPERATIONS
+  //
+  // A debt is the obligation; the ledger rows are the money. Creating a debt
+  // writes its principal as a real expense (money lent) or income (money
+  // borrowed), linked with debt_id/debt_role. Repayments write the opposite
+  // side. The database trigger derives `status` from those repayment rows, so a
+  // stale tab cannot leave a fully repaid debt open.
+
+  const debtWallet = (currency: "LYD" | "USD", preferredId?: string) => {
+    const preferred = wallets.find((w) => w.id === preferredId && w.currency === currency);
+    if (preferred) return preferred;
+    return (
+      wallets.find((w) => w.currency === currency && !w.isHidden) ||
+      wallets.find((w) => w.currency === currency)
+    );
+  };
+
+  const addDebt = async (input: DebtInput): Promise<string> => {
+    if (!user) throw new Error("Unauthorized");
+    const person = input.person.trim();
+    if (!person) throw new Error("Debt needs a person");
+    if (!(input.amount > 0)) throw new Error("Debt needs an amount");
+    const wallet = debtWallet(input.currency, input.walletId);
+    if (!wallet) throw new Error("Debt needs a wallet");
+
+    const lending = input.direction === "owed_to_me";
+    const category = await getOrCreateDebtCategory(lending ? "lending" : "borrowing");
+    const { data, error } = await supabase.rpc("save_debt", {
+      p_id: null, p_person: person, p_amount: input.amount, p_wallet: wallet.id,
+      p_due: input.dueDate || null, p_notes: input.notes || null,
+      p_direction: input.direction, p_currency: input.currency, p_date: input.date, p_category: category,
+    });
+    if (error) throw error;
+    await Promise.all([
+      refreshRealtimeTable("debts", user.id),
+      refreshRealtimeTable(lending ? "expenses" : "incomes", user.id),
+    ]);
+    return data;
+  };
+
+  const updateDebt = async (
+    id: string,
+    fields: {
+      person?: string;
+      amount?: number;
+      dueDate?: string | null;
+      notes?: string | null;
+      walletId?: string;
+    },
+  ) => {
+    const current = debts.find((d) => d.id === id);
+    if (!current || !user) throw new Error("Missing debt");
+    const table = current.direction === "owed_to_me" ? "expenses" : "incomes";
+    const principal = (table === "expenses" ? expenses : incomes)
+      .find(row => row.debtId === id && row.debtRole === "principal");
+    const { error } = await supabase.rpc("save_debt", {
+      p_id: id, p_person: fields.person ?? current.person, p_amount: fields.amount ?? current.amount,
+      p_wallet: fields.walletId ?? principal?.walletId,
+      p_due: fields.dueDate === undefined ? current.dueDate || null : fields.dueDate,
+      p_notes: fields.notes === undefined ? current.notes || null : fields.notes,
+    });
+    if (error) throw error;
+    await Promise.all([refreshRealtimeTable("debts", user.id), refreshRealtimeTable(table, user.id)]);
+  };
+
+  const deleteDebt = async (id: string) => {
+    if (!user) return;
+    const debt = debts.find((d) => d.id === id);
+    if (!debt) return;
+
+    try {
+      // The movement happened, so its ledger rows stay. Trashing the debt sets
+      // their debt_id to null via the FK; clearing the local link mirrors that.
+      const { error } = await supabase.rpc("move_to_trash", {
+        p_type: "debt",
+        p_id: id,
+        p_deleted_by: user.email || "User",
+      });
+
+      if (error) throw error;
+      setDebts((prev) => prev.filter((d) => d.id !== id));
+      setExpenses((prev) =>
+        prev.map((e) =>
+          e.debtId === id ? { ...e, debtId: undefined, debtRole: undefined } : e,
+        ),
+      );
+      setIncomes((prev) =>
+        prev.map((i) =>
+          i.debtId === id ? { ...i, debtId: undefined, debtRole: undefined } : i,
+        ),
+      );
+      await refetchOne("trash", mapTrash, setTrashItems, (a, b) => b.deletedAt.getTime() - a.deletedAt.getTime());
+
+      await addNotificationArEn(
+        "تم نقل الدين إلى السلة",
+        "Debt Moved to Trash",
+        `تم نقل دين "${debt.person}" إلى سلة المحذوفات. متاح للاستعادة خلال 3 أيام.`,
+        `Debt "${debt.person}" was moved to Trash. It remains recoverable for 3 days.`,
+        "general",
+      );
+    } catch (e) {
+      logSupabaseError(e, `debts/${id}/delete`);
+    }
+  };
+
+  const repayDebt = async (
+    id: string,
+    amount: number,
+    walletId?: string,
+    date?: string,
+    notes?: string,
+  ) => {
+    const debt = debts.find((d) => d.id === id);
+    if (!debt || debt.status !== "open") throw new Error("Debt is no longer open");
+
+    const { remaining } = debtTotals(debt, incomes, expenses);
+    if (!(amount > 0 && amount <= remaining)) throw new Error("Invalid repayment");
+    const paid = amount;
+
+    const wallet = debtWallet(debt.currency, walletId);
+    if (!wallet) {
+      throw new Error("Debt repayment needs a wallet");
+    }
+
+    const owedToMe = debt.direction === "owed_to_me";
+    const categoryId = await getOrCreateDebtCategory(owedToMe ? "debt_repayment" : "debt_payment");
+    const table = owedToMe ? "incomes" : "expenses";
+    const title = owedToMe
+      ? `تحصيل دين من ${debt.person}`
+      : `سداد دين إلى ${debt.person}`;
+
+    try {
+      const { data: row, error } = await supabase
+        .from(table)
+        .insert({
+          user_id: user!.id,
+          amount: paid,
+          currency: debt.currency,
+          title: title.slice(0, 150),
+          date: date || localDateString(),
+          category_id: categoryId,
+          wallet_id: wallet.id,
+          notes: notes || null,
+          debt_id: debt.id,
+          debt_role: "repayment",
+        })
+        .select()
+        .single();
+      if (error) throw error;
+
+      if (owedToMe) {
+        setIncomes((prev) =>
+          [mapIncome(row), ...prev].sort((x, y) => y.date.localeCompare(x.date)),
+        );
+      } else {
+        setExpenses((prev) =>
+          [mapExpense(row), ...prev].sort((x, y) => y.date.localeCompare(x.date)),
+        );
+      }
+
+      // The status is derived by the database trigger; read it back rather
+      // than guessing here and risking a mismatch with the stored row.
+      await refetchOne("debts", mapDebt, setDebts);
+    } catch (e) {
+      logSupabaseError(e, `debts/${id}/repay`);
+      throw e;
+    }
+  };
+
+  const writeOffDebt = async (id: string, writtenOff: boolean) => {
+    const debt = debts.find((d) => d.id === id);
+    if (!debt) return;
+    try {
+      const { repaid } = debtTotals(debt, incomes, expenses);
+      const status = writtenOff
+        ? "written_off"
+        : repaid >= debt.amount
+          ? "settled"
+          : "open";
+      const { data, error } = await supabase
+        .from("debts")
+        .update({ status })
+        .eq("id", id)
+        .select()
+        .single();
+      if (error) throw error;
+      const updated = mapDebt(data);
+      setDebts((prev) => prev.map((d) => (d.id === id ? updated : d)));
+    } catch (e) {
+      logSupabaseError(e, `debts/${id}/status`);
+    }
+  };
+
   // TRASH MANAGEMENT PIPELINE
   const sourceTableFor = (originalType: TrashItem["originalType"]) =>
     originalType === "income"
@@ -2553,8 +2858,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           : originalType === "savings_group"
             ? { table: "savings_groups", mapper: mapSavingsGroup, setter: setSavingsGroups as (v: any[]) => void, sort: undefined }
             : originalType === "wallet"
-              ? { table: "wallets", mapper: mapWallet, setter: setWallets as (v: any[]) => void, sort: undefined }
-              : { table: "comments", mapper: mapComment, setter: setComments as (v: any[]) => void, sort: (a: TransactionComment, b: TransactionComment) => a.createdAt.getTime() - b.createdAt.getTime() };
+              ? { table: "wallets", mapper: mapWallet, setter: setWallets as (v: any[]) => void, sort: byCreation }
+              : originalType === "debt"
+                ? { table: "debts", mapper: mapDebt, setter: setDebts as (v: any[]) => void, sort: undefined }
+                : { table: "comments", mapper: mapComment, setter: setComments as (v: any[]) => void, sort: (a: TransactionComment, b: TransactionComment) => a.createdAt.getTime() - b.createdAt.getTime() };
 
   /**
    * Brings a transfer's other leg back with it.
@@ -2596,6 +2903,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const dest = sourceTableFor(trashItem.originalType);
       await refetchOne(dest.table, dest.mapper, dest.setter, dest.sort as any);
+      if (trashItem.originalType === "debt") {
+        await Promise.all([refreshRealtimeTable("incomes", user.id), refreshRealtimeTable("expenses", user.id)]);
+      } else if (trashItem.originalData?.debt_id) {
+        await refreshRealtimeTable("debts", user.id);
+      }
       const transferId = trashItem.originalData?.transfer_id as string | undefined;
       const pairRestored = await restoreTransferSibling(transferId, trashItem.originalType);
       // The rest of a split purchase comes back with it. A part already purged
@@ -2627,6 +2939,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         trashItem.originalData.name ||
         trashItem.originalData.title ||
         trashItem.originalData.itemName ||
+        trashItem.originalData.person ||
         (trashItem.originalType === "comment" ? (language === "ar" ? "تعليق" : "Comment") : "");
 
       await addNotificationArEn(
@@ -2729,6 +3042,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         wallets,
         comments,
         trashItems,
+        debts,
 
         t,
 
@@ -2763,6 +3077,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         addWallet,
         updateWallet,
         deleteWallet,
+
+        addDebt,
+        updateDebt,
+        deleteDebt,
+        repayDebt,
+        writeOffDebt,
 
         addFuturePurchase,
         updateFuturePurchase,

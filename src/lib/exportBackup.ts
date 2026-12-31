@@ -3,9 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { saveFile } from './saveFile';
 import type { AzizBackup } from './restoreBackup';
 import type {
   Category,
+  Debt,
   Expense,
   FuturePurchase,
   Income,
@@ -25,6 +27,7 @@ export interface BackupInput {
   categories: Category[];
   incomes: Income[];
   expenses: Expense[];
+  debts: Debt[];
   plannedPurchases: FuturePurchase[];
   savingsGroups: SavingsGroup[];
   projects: Project[];
@@ -57,6 +60,7 @@ export function buildBackup(data: BackupInput): AzizBackup {
     categories: data.categories,
     incomes: data.incomes,
     expenses: data.expenses,
+    debts: data.debts,
     plannedPurchases: data.plannedPurchases,
     savingsGroups: data.savingsGroups,
     projects: data.projects,
@@ -70,21 +74,15 @@ export function backupCounts(backup: AzizBackup) {
     categories: backup.categories?.length || 0,
     incomes: backup.incomes?.length || 0,
     expenses: backup.expenses?.length || 0,
+    debts: backup.debts?.length || 0,
     plannedPurchases: backup.plannedPurchases?.length || 0,
     savingsGroups: backup.savingsGroups?.length || 0,
     projects: backup.projects?.length || 0,
   };
 }
 
-/** Triggers a browser download of the backup as a dated .json file. */
-export function downloadBackup(backup: AzizBackup) {
+/** Saves the backup as a dated .json file. */
+export function downloadBackup(backup: AzizBackup): Promise<boolean> {
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `aziz-backup-${new Date().toISOString().split('T')[0]}.json`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  return saveFile(`aziz-backup-${new Date().toISOString().split('T')[0]}.json`, blob);
 }

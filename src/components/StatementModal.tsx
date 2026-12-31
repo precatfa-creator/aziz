@@ -2,8 +2,9 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Account statement (كشف حساب): pick wallets, then print their full history — the
- * browser's or Android's "Save as PDF" makes the file. The statements render
+ * Account statement (كشف حساب): pick a period and wallets, then print them, with
+ * the financial summary and its charts in front when asked for — the browser's
+ * or Android's "Save as PDF" makes the file. The statements render
  * into #statement-print, which index.css hides on screen and prints alone.
  * Printing from HTML rather than building a PDF in JavaScript is what keeps
  * Arabic shaped and right-to-left.
@@ -12,29 +13,52 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
-import { Check, Eye, EyeOff, FileText, Loader2, Printer, X } from 'lucide-react';
+import { BarChart3, BrainCircuit, Check, Eye, EyeOff, FileText, Loader2, Printer, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { buildStatements, type Statement } from '../lib/statement';
 import { printPage } from '../lib/printPage';
+import { buildFinanceReport } from '../lib/financeReport';
+import { localDateString } from '../lib/debtTotals';
+import { fixed2, withCurrency } from '../lib/money';
+import { apiUrl } from '../lib/apiUrl';
+import { authHeader } from '../supabase';
+import { FinanceReportPages, reviewFacts } from './FinanceReportPages';
+import { PrintHeader } from './PrintHeader';
 
-// Local date, like the transaction form stores — toISOString() alone is UTC,
-// which in Libya (UTC+2) is still yesterday until 2 a.m.
 const keyOf = (s: Statement) => `${s.wallet.id}-${s.currency}-${s.compartment}`;
 
-const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-
-export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { language, wallets, incomes, expenses, profile, categories } = useApp();
+export const StatementModal: React.FC<{
+  onClose: () => void;
+  /** Open ready to print this year's summary and AI review, with no statements picked. */
+  yearReview?: boolean;
+}> = ({ onClose, yearReview = false }) => {
+  const { language, wallets, incomes, expenses, profile, categories, debts, exchangeRate, hideHistoricalData } = useApp();
   const ar = language === 'ar';
   // Every statement there is to print — a card with cash has two — each picked
-  // on its own. A statement covers the wallet's whole history.
+  // on its own. '' covers the wallet's whole history.
+  const thisYear = localDateString().slice(0, 4);
+  const [year, setYear] = useState(yearReview ? thisYear : '');
+  const from = year && `${year}-01-01`;
+  const to = year && `${year}-12-31`;
+  const years = useMemo(
+    () =>
+      [...new Set([thisYear, ...[...incomes, ...expenses].map((r) => r.date.slice(0, 4))])]
+        .filter((y) => /^(19|20)\d\d$/.test(y))
+        .sort()
+        .reverse(),
+    [incomes, expenses, thisYear],
+  );
   const all = useMemo(
-    () => wallets.flatMap((w) => buildStatements(w, incomes, expenses, '', '')),
-    [wallets, incomes, expenses],
+    () => wallets.flatMap((w) => buildStatements(w, incomes, expenses, from, to)),
+    [wallets, incomes, expenses, from, to],
   );
   const [selected, setSelected] = useState<string[]>(() =>
-    all.filter((x) => !x.wallet.isHidden).map(keyOf),
+    yearReview ? [] : all.filter((x) => !x.wallet.isHidden).map(keyOf),
   );
+  const [summary, setSummary] = useState(true);
+  const [withAdvice, setWithAdvice] = useState(yearReview);
+  // The last review written, kept with the exact figures it was written from.
+  const [review, setReview] = useState<{ facts: string; text: string } | null>(null);
   const [masked, setMasked] = useState(false);
   // Opposite of masked, so ticking one clears the other.
   const [detailed, setDetailed] = useState(false);
@@ -49,7 +73,28 @@ export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
   const toggle = (id: string) =>
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
-  const fmt = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const period = year || (ar ? 'كل المدة' : 'All time');
+  const report = useMemo(
+    () =>
+      buildFinanceReport({
+        wallets, incomes, expenses, categories, from, to,
+        rate: exchangeRate, today: localDateString(), skipHistorical: hideHistoricalData,
+      }),
+    [wallets, incomes, expenses, categories, from, to, exchangeRate, hideHistoricalData],
+  );
+  const facts = `${language}\n${reviewFacts(report, categories, ar, period, exchangeRate, debts, incomes, expenses, masked)}`;
+  const advice = summary && withAdvice && review?.facts === facts ? review.text : undefined;
+
+  const writeAdvice = async () => {
+    const res = await fetch(apiUrl('/api/ai/advise'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+      body: JSON.stringify({ language, review: facts }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.advice) throw new Error(data?.error || `HTTP ${res.status}`);
+    setReview({ facts, text: data.advice });
+  };
   const side = (s: Statement) =>
     s.compartment === 'cash'
       ? s.wallet.isCard === false ? (ar ? 'محفظة نقدية' : 'Cash wallet') : (ar ? 'النقد' : 'Cash')
@@ -58,11 +103,22 @@ export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
   const print = async () => {
     setError('');
     setBusy(true);
-    setPrinting(true);
     try {
+      if (summary && withAdvice && !advice) {
+        try {
+          await writeAdvice();
+        } catch (e) {
+          console.error(e);
+          setError(ar
+            ? 'تعذّرت كتابة نصائح الذكاء الاصطناعي. حاول مرة أخرى، أو أزل خيارها واطبع بدونها.'
+            : 'The AI advice could not be written. Try again, or untick it and print without it.');
+          return;
+        }
+      }
+      setPrinting(true);
       // Let the statements reach the DOM before the print service reads it.
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      await printPage(`${ar ? 'كشف حساب' : 'Statement'} ${today()}`);
+      await printPage(`${statements.length ? (ar ? 'كشف حساب' : 'Statement') : (ar ? 'التقرير المالي' : 'Financial report')} ${year || localDateString()}`);
     } catch (e) {
       console.error(e);
       setError(ar ? 'تعذّرت الطباعة على هذا الجهاز.' : 'Printing is not available on this device.');
@@ -71,8 +127,18 @@ export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
     }
   };
 
-  const input =
-    'w-full glass-input px-3 py-2 text-xs rounded-xl focus:outline-none focus:ring-1 focus:ring-brand-teal/50 dark:text-white';
+  const option = (on: boolean, set: (v: boolean) => void, Icon: typeof Eye, title: string, hint: string) => (
+    <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800 cursor-pointer">
+      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} className="mt-0.5 w-4 h-4 accent-brand-teal cursor-pointer" />
+      <span>
+        <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-white">
+          <Icon className="w-3.5 h-3.5" />
+          {title}
+        </span>
+        <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{hint}</span>
+      </span>
+    </label>
+  );
 
   return (
     <div className="fixed inset-0 z-55 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="statement-title">
@@ -101,25 +167,44 @@ export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
           </span>
           <div>
             <h3 id="statement-title" className="font-extrabold text-base text-slate-900 dark:text-white">
-              {ar ? 'كشف حساب' : 'Account statement'}
+              {yearReview ? (ar ? 'تقرير السنة' : 'Year report') : (ar ? 'كشف حساب' : 'Account statement')}
             </h3>
             <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              {ar ? 'اختر الحسابات، ثم احفظه PDF من نافذة الطباعة.' : 'Pick accounts, then save as PDF from the print dialog.'}
+              {ar ? 'اختر الفترة والمحتوى، ثم احفظه PDF من نافذة الطباعة.' : 'Pick the period and contents, then save as PDF from the print dialog.'}
             </p>
           </div>
         </div>
 
+        <label className="block space-y-1.5">
+          <span className="text-xs font-bold text-slate-500 dark:text-slate-400">{ar ? 'الفترة' : 'Period'}</span>
+          <select
+            value={year}
+            onChange={(e) => setYear(e.target.value)}
+            className="w-full glass-input px-3 py-2.5 text-xs font-bold rounded-xl focus:outline-none focus:ring-1 focus:ring-brand-teal/50 dark:text-white cursor-pointer"
+          >
+            <option value="">{ar ? 'كل المدة' : 'All time'}</option>
+            {years.map((y) => <option key={y} value={y}>{y}</option>)}
+          </select>
+        </label>
+
+        {option(summary, setSummary, BarChart3,
+          ar ? 'التقرير المالي مع الرسوم' : 'Financial report with charts',
+          ar ? 'الملخص والتدفق النقدي والتصنيفات وحالة المحافظ، كل قسم في صفحة.' : 'Overview, cash flow, categories and wallet status, each on its own page.')}
+        {summary && option(withAdvice, setWithAdvice, BrainCircuit,
+          ar ? 'خلاصة ونصائح بالذكاء الاصطناعي' : 'AI review and advice',
+          ar ? 'تُرسل أرقام التقرير إلى Gemini لكتابة صفحة ختامية. يحتاج إنترنت.' : 'Sends the report’s figures to Gemini, which writes a closing page. Needs internet.')}
+
         {/* One choice per statement: a card's card side and its cash side apart. */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">{ar ? 'الحسابات' : 'Accounts'}</span>
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">{ar ? 'كشوف الحسابات' : 'Account statements'}</span>
             {all.length > 0 && (
               <button
                 type="button"
-                onClick={() => setSelected(selected.length === all.length ? [] : all.map(keyOf))}
+                onClick={() => setSelected(statements.length === all.length ? [] : all.map(keyOf))}
                 className="text-[11px] font-bold text-brand-teal cursor-pointer hover:underline"
               >
-                {selected.length === all.length ? (ar ? 'إلغاء الكل' : 'Clear all') : (ar ? 'تحديد الكل' : 'Select all')}
+                {statements.length === all.length ? (ar ? 'إلغاء الكل' : 'Clear all') : (ar ? 'تحديد الكل' : 'Select all')}
               </button>
             )}
           </div>
@@ -164,35 +249,14 @@ export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
           )}
         </div>
 
-        {/* Per-row details */}
-        <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800 cursor-pointer">
-          <input type="checkbox" checked={detailed} onChange={(e) => { setDetailed(e.target.checked); if (e.target.checked) setMasked(false); }} className="mt-0.5 w-4 h-4 accent-brand-teal cursor-pointer" />
-          <span>
-            <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-white">
-              <Eye className="w-3.5 h-3.5" />
-              {ar ? 'عرض التفاصيل' : 'Show details'}
-            </span>
-            <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {ar ? 'التصنيف والملاحظات تحت كل حركة.' : 'Category and notes under each transaction.'}
-            </span>
-          </span>
-        </label>
-
-        {/* Hidden details */}
-        <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800 cursor-pointer">
-          <input type="checkbox" checked={masked} onChange={(e) => { setMasked(e.target.checked); if (e.target.checked) setDetailed(false); }} className="mt-0.5 w-4 h-4 accent-brand-teal cursor-pointer" />
-          <span>
-            <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-white">
-              <EyeOff className="w-3.5 h-3.5" />
-              {ar ? 'إخفاء التفاصيل' : 'Hide details'}
-            </span>
-            <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {ar
-                ? 'كما يراها المشاهدون: «معاملة 01…» بدل العناوين، و«تحويل» للتحويلات.'
-                : 'As viewers see it: “Transaction 01…” instead of titles, “Transfer” for transfers.'}
-            </span>
-          </span>
-        </label>
+        {option(detailed, (v) => { setDetailed(v); if (v) setMasked(false); }, Eye,
+          ar ? 'عرض التفاصيل' : 'Show details',
+          ar ? 'التصنيف والملاحظات تحت كل حركة.' : 'Category and notes under each transaction.')}
+        {option(masked, (v) => { setMasked(v); if (v) setDetailed(false); }, EyeOff,
+          ar ? 'إخفاء التفاصيل' : 'Hide details',
+          ar
+            ? 'كما يراها المشاهدون: «معاملة 01…» بدل العناوين، و«تحويل» للتحويلات.'
+            : 'As viewers see it: “Transaction 01…” instead of titles, “Transfer” for transfers.')}
 
         {error && (
           <p role="alert" className="text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 rounded-xl p-2.5">
@@ -202,19 +266,27 @@ export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
 
         <button
           type="button"
-          disabled={statements.length === 0 || busy}
+          disabled={(statements.length === 0 && !summary) || busy}
           onClick={print}
           className="w-full py-3 bg-brand-teal hover:bg-brand-teal/90 disabled:opacity-40 disabled:cursor-not-allowed text-brand-slate font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 cursor-pointer transition-all"
         >
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-          {ar ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}
-          {statements.length > 1 && ` (${statements.length})`}
+          {busy && summary && withAdvice && !advice
+            ? (ar ? 'يكتب عزيز الخلاصة…' : 'Writing the review…')
+            : (ar ? 'طباعة / حفظ PDF' : 'Print / Save as PDF')}
         </button>
       </motion.div>
 
       {printing &&
         createPortal(
-          <div id="statement-print" dir={ar ? 'rtl' : 'ltr'}>
+          <div id="statement-print" dir={ar ? 'rtl' : 'ltr'} className="text-slate-900">
+            {summary && (
+              <FinanceReportPages
+                report={report} ar={ar} period={period} owner={profile?.name} rate={exchangeRate}
+                categories={categories} debts={debts} incomes={incomes} expenses={expenses}
+                masked={masked} advice={advice}
+              />
+            )}
             {statements.map((s) => {
               const width = Math.max(2, String(s.rows.filter((r) => !r.isTransfer).length).length);
               const title = (r: Statement['rows'][number]) =>
@@ -223,29 +295,20 @@ export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
                   : r.isTransfer
                     ? (ar ? 'تحويل' : 'Transfer')
                     : `${ar ? 'معاملة' : 'Transaction'} ${String(r.n).padStart(width, '0')}`;
+              const fmt = (v: number, sign = '') => withCurrency(`${sign}${fixed2(v)}`, s.currency, ar);
               const cell = 'border-b border-slate-200 px-2 py-1.5 text-[11px]';
               const num = `${cell} text-end tabular-nums whitespace-nowrap`;
               return (
                 <section key={`${s.wallet.id}-${s.currency}-${s.compartment}`} className="stmt">
-                  <header className="flex items-start justify-between gap-4 border-b-2 border-slate-800 pb-3 mb-3">
-                    <div>
-                      <h1 className="text-lg font-black">{ar ? 'كشف حساب' : 'Account statement'}</h1>
-                      <p className="text-sm font-extrabold mt-0.5">
-                        {s.wallet.name} — {side(s)} — {s.currency}
-                      </p>
-                      {masked && (
-                        <p className="text-[10px] font-bold text-slate-500 mt-0.5">{ar ? '(تفاصيل مخفية)' : '(details hidden)'}</p>
-                      )}
-                    </div>
-                    <div className="text-[10px] text-end text-slate-600 leading-relaxed">
-                      <p className="font-black text-xs text-slate-900">{ar ? 'عزيز' : 'Aziz'}</p>
-                      {profile?.name && <p>{profile.name}</p>}
-                      <p>
-                        {ar ? 'تاريخ الإصدار: ' : 'Issued: '}
-                        <span dir="ltr">{new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</span>
-                      </p>
-                    </div>
-                  </header>
+                  <PrintHeader ar={ar} title={ar ? 'كشف حساب' : 'Account statement'} owner={profile?.name}>
+                    <p className="text-sm font-extrabold mt-0.5">
+                      {s.wallet.name} — {side(s)} — {s.currency}
+                    </p>
+                    {year && <p className="text-[11px] font-bold text-slate-600 mt-0.5">{ar ? 'الفترة: ' : 'Period: '}{year}</p>}
+                    {masked && (
+                      <p className="text-[10px] font-bold text-slate-500 mt-0.5">{ar ? '(تفاصيل مخفية)' : '(details hidden)'}</p>
+                    )}
+                  </PrintHeader>
 
                   <table className="w-full border-collapse">
                     <thead>
@@ -253,19 +316,19 @@ export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
                         <th className={`${cell} text-start`}>{ar ? 'التاريخ والوقت' : 'Date & time'}</th>
                         <th className={`${cell} text-start`}>{ar ? 'البيان' : 'Description'}</th>
                         <th className={`${cell} text-start`}>{ar ? 'النوع' : 'Type'}</th>
-                        <th className={`${cell} text-end`}>{ar ? 'المبلغ' : 'Amount'}</th>
-                        <th className={`${cell} text-end`}>{ar ? 'الرصيد' : 'Balance'}</th>
+                        <th className={`${cell} text-end`} dir="ltr">{ar ? 'المبلغ' : 'Amount'}</th>
+                        <th className={`${cell} text-end`} dir="ltr">{ar ? 'الرصيد' : 'Balance'}</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr className="font-bold bg-slate-50">
-                        <td className={`${cell} whitespace-nowrap`} dir="ltr">{s.openingDate.replace('T', ' ')}</td>
+                        <td className={`${cell} whitespace-nowrap`}><bdi dir="ltr">{s.openingDate.replace('T', ' ')}</bdi></td>
                         <td className={cell} colSpan={3}>{ar ? 'الرصيد الافتتاحي' : 'Opening balance'}</td>
                         <td className={num} dir="ltr">{fmt(s.opening)}</td>
                       </tr>
                       {s.rows.map((r) => (
                         <tr key={r.id}>
-                          <td className={`${cell} whitespace-nowrap`} dir="ltr">{r.date.replace('T', ' ')}</td>
+                          <td className={`${cell} whitespace-nowrap`}><bdi dir="ltr">{r.date.replace('T', ' ')}</bdi></td>
                           <td className={cell} dir="auto">
                             {title(r)}
                             {detailed && !masked && (() => {
@@ -283,7 +346,7 @@ export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
                             {r.credit ? (ar ? 'إيداع' : 'Earning') : (ar ? 'خصم' : 'Deduction')}
                           </td>
                           <td className={`${num} ${r.credit ? 'text-emerald-700' : 'text-rose-700'}`} dir="ltr">
-                            {r.credit ? '+' : '−'}{fmt(r.amount)}
+                            {fmt(r.amount, r.credit ? '+' : '−')}
                           </td>
                           <td className={num} dir="ltr">{fmt(r.balance)}</td>
                         </tr>
@@ -294,15 +357,15 @@ export const StatementModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
                   <div className="mt-4 ms-auto w-64 text-xs space-y-1">
                     <div className="flex justify-between">
                       <span>{ar ? 'إجمالي الإيداعات' : 'Total earnings'}</span>
-                      <span className="tabular-nums text-emerald-700" dir="ltr">+{fmt(s.totalIn)}</span>
+                      <span className="tabular-nums text-emerald-700" dir="ltr">{fmt(s.totalIn, '+')}</span>
                     </div>
                     <div className="flex justify-between">
                       <span>{ar ? 'إجمالي الخصومات' : 'Total deductions'}</span>
-                      <span className="tabular-nums text-rose-700" dir="ltr">−{fmt(s.totalOut)}</span>
+                      <span className="tabular-nums text-rose-700" dir="ltr">{fmt(s.totalOut, '−')}</span>
                     </div>
                     <div className="flex justify-between border-t-2 border-slate-800 pt-1 font-black text-sm">
                       <span>{ar ? 'الرصيد الختامي' : 'Closing balance'}</span>
-                      <span className="tabular-nums" dir="ltr">{fmt(s.closing)} {s.currency}</span>
+                      <span className="tabular-nums" dir="ltr">{fmt(s.closing)}</span>
                     </div>
                   </div>
                 </section>

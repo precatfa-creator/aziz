@@ -50,6 +50,10 @@ export interface Income {
   incomeKind?: 'card' | 'cash';
   /** Shown to viewers of a partially shared wallet as "معاملة N", amount and date only. */
   hiddenFromViewers?: boolean;
+  /** The debt this row belongs to, when it is a lending/borrowing or a repayment. */
+  debtId?: string;
+  /** Which side of the debt this row is: the original movement or a repayment. */
+  debtRole?: 'principal' | 'repayment';
   projectId?: string;
   /** In a shared project: the partner has paid their half. */
   projectSettled?: boolean;
@@ -60,6 +64,8 @@ export interface Expense {
   userId: string;
   amount: number;
   originalAmount?: number;
+  /** How much of a due expense has come back, without rewriting `amount`. */
+  recoveredAmount?: number;
   isRefunded?: boolean;
   refundedAt?: string;
   isDue?: boolean;
@@ -85,6 +91,10 @@ export interface Expense {
   externalSource?: string;
   /** Shown to viewers of a partially shared wallet as "معاملة N", amount and date only. */
   hiddenFromViewers?: boolean;
+  /** The debt this row belongs to, when it is a lending/borrowing or a repayment. */
+  debtId?: string;
+  /** Which side of the debt this row is: the original movement or a repayment. */
+  debtRole?: 'principal' | 'repayment';
   projectId?: string;
   /** In a shared project: the partner has paid their half. */
   projectSettled?: boolean;
@@ -99,6 +109,12 @@ export interface Wallet {
   color: string;
   icon: string;
   isHidden?: boolean;
+  /**
+   * Whether this wallet contributes to the dashboard's total balance while it is
+   * visible. A hidden wallet is always out of the total (see `countsInTotal`).
+   * Undefined reads as true: every wallet written before the setting counted.
+   */
+  countInTotal?: boolean;
   /**
    * A card has two compartments (on the card, and cash withdrawn from it). A
    * cash wallet is all cash. Undefined reads as card: every wallet created
@@ -243,8 +259,26 @@ export interface TrashItem {
   deletedAt: Date;
   deletedBy: string;
   originalId: string;
-  originalType: 'income' | 'expense' | 'future_purchase' | 'savings_group' | 'wallet' | 'comment';
+  originalType: 'income' | 'expense' | 'future_purchase' | 'savings_group' | 'wallet' | 'comment' | 'debt';
   originalData: any;
+}
+
+/** An obligation independent of any one ledger row. */
+export interface Debt {
+  legacyRepaid?: number;
+  id: string;
+  userId: string;
+  /** `owed_to_me`: someone owes me. `i_owe`: I owe someone. */
+  direction: 'owed_to_me' | 'i_owe';
+  person: string;
+  /** The original principal. Repayments do not rewrite it. */
+  amount: number;
+  currency: 'LYD' | 'USD';
+  dueDate?: string; // YYYY-MM-DD
+  status: 'open' | 'settled' | 'written_off';
+  notes?: string;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 

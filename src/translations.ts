@@ -165,7 +165,6 @@ export const translations = {
     categorySpendingDistribution: "توزيع المصاريف حسب التصنيف",
     currencyReport: "تقرير العملة الأجنبية والوطنية",
     exportPdf: "تصدير كـ PDF المالي",
-    exportExcel: "تصدير كجدول Excel",
     dateRange: "النطاق الزمني",
     insightsTitle: "رأي خبير عزيز (استشارة ذكية)",
     loadingInsights: "عزيز يفكر في سلوكك المالي الآن...",
@@ -208,7 +207,7 @@ export const translations = {
     active: "نشط",
     archivedAr: "مؤرشف",
     all: "الكل",
-    exportCSV: "تصدير كملف CSV",
+    exportExcel: "تصدير Excel",
     profileSection: "إدارة الملف الشخصي",
     language: "اللغة"
   },
@@ -373,7 +372,6 @@ export const translations = {
     categorySpendingDistribution: "Spending Shares by Category",
     currencyReport: "Bicurrent Report (USD vs. LYD)",
     exportPdf: "Export to Financial PDF",
-    exportExcel: "Export to Excel Sheet",
     dateRange: "Time Frame",
     insightsTitle: "Expert Advice (Aziz AI Advisor)",
     loadingInsights: "Aziz is compiling financial behavior suggestions...",
@@ -416,7 +414,7 @@ export const translations = {
     active: "Active",
     archivedAr: "Archived",
     all: "All",
-    exportCSV: "Export to CSV",
+    exportExcel: "Export to Excel",
     profileSection: "Profile Settings",
     language: "Language"
   }

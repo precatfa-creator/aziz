@@ -6,6 +6,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { printPage } from '../lib/printPage';
+import { withCurrency } from '../lib/money';
+import { PrintHeader } from './PrintHeader';
 import { useApp } from '../context/AppContext';
 import {
   Plus,
@@ -165,11 +167,7 @@ export const Projects: React.FC = () => {
   } = useApp();
   const ar = language === 'ar';
   const sym = (c: 'LYD' | 'USD') => (c === 'LYD' ? t.lydSymbol : t.usdSymbol);
-  // Arabic reads "60.00 د.ل" right to left: number first, the symbol after it on
-  // the left. An RTL isolate keeps that order even inside an LTR cell, and the
-  // inner LTR isolate keeps the minus sign in front of the digits.
-  const money = (num: string, c: 'LYD' | 'USD') =>
-    ar && c === 'LYD' ? `\u2067\u2066${num}\u2069 ${sym(c)}\u2069` : `${num} ${sym(c)}`;
+  const money = (num: string, c: 'LYD' | 'USD') => withCurrency(num, c, ar);
   const fmt = (n: number, c: 'LYD' | 'USD' = currency) => money(n.toLocaleString(undefined, { maximumFractionDigits: 2 }), c);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -939,31 +937,24 @@ export const Projects: React.FC = () => {
   const report = printing && createPortal(
     <div id="statement-print" dir={ar ? 'rtl' : 'ltr'} className="text-slate-900">
       <section className="stmt">
-        <header className="flex items-start justify-between gap-4 border-b-2 border-slate-800 pb-3 mb-4">
-          <div>
-            <h1 className="text-lg font-black">{ar ? 'تقرير مشروع' : 'Project report'}</h1>
-            <p className="text-base font-extrabold mt-0.5">{selected.name}</p>
-            {selected.description && <p className="text-[11px] text-slate-600 mt-0.5 whitespace-pre-wrap">{selected.description}</p>}
-            {scope.size > 1 && <p className="text-[10px] font-bold text-slate-500 mt-0.5">{ar ? `يشمل ${scope.size - 1} مشروعاً فرعياً` : `Includes ${scope.size - 1} sub-project(s)`}</p>}
-            {share.anyShared && <p className="text-[11px] font-bold mt-1">{ar ? 'مشروع مشترك — 50% لكل شريك' : 'Shared project — 50% each partner'}</p>}
-          </div>
-          <div className="text-[10px] text-end text-slate-600 leading-relaxed">
-            <p className="font-black text-xs text-slate-900">{ar ? 'عزيز' : 'Aziz'}</p>
-            {profile?.name && <p>{profile.name}</p>}
-            <p>
-              {ar ? 'تاريخ الإصدار: ' : 'Issued: '}
-              <span dir="ltr">{new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</span>
-            </p>
-            <p>{ar ? 'العملة: ' : 'Currency: '}{sym(currency)}{ar ? ` (السعر ${exchangeRate})` : ` (rate ${exchangeRate})`}</p>
-          </div>
-        </header>
+        <PrintHeader
+          ar={ar}
+          title={ar ? 'تقرير مشروع' : 'Project report'}
+          owner={profile?.name}
+          meta={<p>{ar ? 'العملة: ' : 'Currency: '}{sym(currency)}{ar ? ` (السعر ${exchangeRate})` : ` (rate ${exchangeRate})`}</p>}
+        >
+          <p className="text-base font-extrabold mt-0.5">{selected.name}</p>
+          {selected.description && <p className="text-[11px] text-slate-600 mt-0.5 whitespace-pre-wrap">{selected.description}</p>}
+          {scope.size > 1 && <p className="text-[10px] font-bold text-slate-500 mt-0.5">{ar ? `يشمل ${scope.size - 1} مشروعاً فرعياً` : `Includes ${scope.size - 1} sub-project(s)`}</p>}
+          {share.anyShared && <p className="text-[11px] font-bold mt-1">{ar ? 'مشروع مشترك — 50% لكل شريك' : 'Shared project — 50% each partner'}</p>}
+        </PrintHeader>
 
         <table className="w-full border-collapse text-[11px] mb-4">
           <thead>
             <tr className="bg-slate-100 font-black text-[10px] text-slate-700">
               <th className="border border-slate-300 px-2 py-1.5 text-start">{ar ? 'الملخص' : 'Summary'}</th>
-              <th className="border border-slate-300 px-2 py-1.5 text-end">{ar ? 'الإجمالي' : 'Total'}</th>
-              {share.anyShared && <th className="border border-slate-300 px-2 py-1.5 text-end">{ar ? 'حصة الشريك' : 'Partner share'}</th>}
+              <th className="border border-slate-300 px-2 py-1.5 text-end" dir="ltr">{ar ? 'الإجمالي' : 'Total'}</th>
+              {share.anyShared && <th className="border border-slate-300 px-2 py-1.5 text-end" dir="ltr">{ar ? 'حصة الشريك' : 'Partner share'}</th>}
             </tr>
           </thead>
           <tbody>
@@ -1006,8 +997,8 @@ export const Projects: React.FC = () => {
               <th className="border-b border-slate-300 px-2 py-1.5 text-start">{ar ? 'التاريخ' : 'Date'}</th>
               <th className="border-b border-slate-300 px-2 py-1.5 text-start">{ar ? 'البيان' : 'Description'}</th>
               <th className="border-b border-slate-300 px-2 py-1.5 text-start">{ar ? 'النوع' : 'Type'}</th>
-              <th className="border-b border-slate-300 px-2 py-1.5 text-end">{ar ? 'المبلغ' : 'Amount'}</th>
-              {share.anyShared && <th className="border-b border-slate-300 px-2 py-1.5 text-end">{ar ? 'حصة الشريك' : 'Partner share'}</th>}
+              <th className="border-b border-slate-300 px-2 py-1.5 text-end" dir="ltr">{ar ? 'المبلغ' : 'Amount'}</th>
+              {share.anyShared && <th className="border-b border-slate-300 px-2 py-1.5 text-end" dir="ltr">{ar ? 'حصة الشريك' : 'Partner share'}</th>}
               {share.anyShared && <th className="border-b border-slate-300 px-2 py-1.5 text-start">{ar ? 'الحالة' : 'Status'}</th>}
             </tr>
           </thead>

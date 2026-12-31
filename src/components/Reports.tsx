@@ -8,7 +8,7 @@ import { useApp } from '../context/AppContext';
 import { authHeader } from '../supabase';
 import { 
   BarChart3, 
-  Download, 
+  Printer, 
   BrainCircuit, 
   Calendar, 
   ArrowRightLeft,
@@ -25,6 +25,11 @@ import { buildLedgerContext } from '../lib/aiContext';
 import { trimChatHistory, type ChatTurn } from '../lib/chatHistory';
 import { apiUrl } from '../lib/apiUrl';
 import { isSpending } from '../lib/walletBalance';
+import { buildFinanceReport } from '../lib/financeReport';
+import { buildWorkbook } from '../lib/exportExcel';
+import { saveFile } from '../lib/saveFile';
+import { localDateString } from '../lib/debtTotals';
+import { StatementModal } from './StatementModal';
 
 export const Reports: React.FC = () => {
   const { 
@@ -36,6 +41,8 @@ export const Reports: React.FC = () => {
     savingsGroups, 
     plannedPurchases, 
     categories,
+    wallets,
+    exchangeRate,
     hideHistoricalData,
     setHideHistoricalData
   } = useApp();
@@ -45,6 +52,10 @@ export const Reports: React.FC = () => {
 
   const [activeGrouping, setActiveGrouping] = useState<'week' | 'month' | 'year'>('month');
   const [activeCurrency, setActiveCurrency] = useState<'LYD' | 'USD'>('LYD');
+
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
+  const [showYearReport, setShowYearReport] = useState(false);
 
   // AI Advisor States — one-shot advice and chat replies share a single thread.
   const [aiLoading, setAiLoading] = useState(false);
@@ -99,7 +110,7 @@ export const Reports: React.FC = () => {
         reportList[groupKey] = { income: 0, expense: 0, txs: [] };
       }
 
-      if (tx.type === 'income' && !tx.transferId) reportList[groupKey].income += tx.amount;
+      if (tx.type === 'income' && !tx.transferId && !tx.debtRole) reportList[groupKey].income += tx.amount;
       if (tx.type === 'expense' && isSpending(tx)) reportList[groupKey].expense += tx.amount;
       reportList[groupKey].txs.push(tx);
     });
@@ -117,56 +128,22 @@ export const Reports: React.FC = () => {
 
   const groupedReport = getAggregatedData();
 
-  // Export CSV functional utility
-  const exportToCSV = () => {
-    // Collect headers based on active language
-    const headers = language === 'ar' 
-      ? 'التاريخ,النوع,العنوان,القيمة,العملة,التصنيف,الملاحظات\n'
-      : 'Date,Type,Title,Amount,Currency,Category,Notes\n';
-
-    // Build lines
-    let csvContent = '\uFEFF' + headers; // Add BOM for excel Arabic encoding
-
-    const allRecords = [
-      ...incomes.map(i => ({
-        ...i,
-        type: i.transferId
-          ? (language === 'ar' ? 'تحويل وارد' : 'Transfer in')
-          : (language === 'ar' ? 'إيراد' : 'Income'),
-      })),
-      // Three outcomes, not two: `isSpending` is false for a withdrawal and for
-      // a transfer alike, and labelling an exchange "cash withdrawal" would
-      // describe the wrong event in the user's own export.
-      ...expenses.map(e => ({
-        ...e,
-        type: e.transferId
-          ? (language === 'ar' ? 'تحويل صادر' : 'Transfer out')
-          : e.externalSource
-            ? (language === 'ar' ? `خارجي (${e.externalSource}) — غير محتسب` : `Outside (${e.externalSource}) — not counted`)
-          : !isSpending(e)
-            ? (language === 'ar' ? 'سحب نقدي' : 'Cash withdrawal')
-            : (language === 'ar' ? 'مصروف' : 'Expense'),
-      }))
-    ].sort((x, y) => x.date.localeCompare(y.date));
-
-    allRecords.forEach(rec => {
-      const catObj = categories.find(c => c.id === rec.categoryId);
-      const catName = catObj ? catObj.name.split(' / ')[language === 'ar' ? 0 : 1] || catObj.name : '';
-      const notesClean = (rec.notes || '').replace(/,/g, ' ');
-      
-      const line = `${rec.date},${rec.type},${rec.title.replace(/,/g, ' ')},${rec.amount},${rec.currency},${catName},${notesClean}\n`;
-      csvContent += line;
-    });
-
-    // Download trigger
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `Aziz-Finance-Report-${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const exportToExcel = async () => {
+    setExporting(true);
+    setExportError(false);
+    try {
+      const report = buildFinanceReport({
+        wallets, incomes: allIncomes, expenses: allExpenses, categories,
+        from: '', to: '', rate: exchangeRate, today: localDateString(), skipHistorical: hideHistoricalData,
+      });
+      const blob = await buildWorkbook({ incomes, expenses, wallets, categories, report, ar: language === 'ar' });
+      await saveFile(`Aziz-Finance-${localDateString()}.xlsx`, blob);
+    } catch (e) {
+      console.error(e);
+      setExportError(true);
+    } finally {
+      setExporting(false);
+    }
   };
 
   // Single call path for both the one-shot advice button and the chat box.
@@ -175,7 +152,7 @@ export const Reports: React.FC = () => {
     setAiLoading(true);
     setAiError(null);
 
-    const currencyIncomes = incomes.filter(i => i.currency === activeCurrency && !i.transferId);
+    const currencyIncomes = incomes.filter(i => i.currency === activeCurrency && !i.transferId && !i.debtRole);
     // The advisor is asked how much is being spent; a withdrawal is not spending
     // and would otherwise read as an extra month of outgoings.
     const currencyExpenses = expenses.filter(e => e.currency === activeCurrency && isSpending(e));
@@ -243,7 +220,9 @@ export const Reports: React.FC = () => {
   return (
     <div className="space-y-6 animate-fade-in pb-16">
       
-      {/* 1. Header & CSV export button */}
+      {showYearReport && <StatementModal yearReview onClose={() => setShowYearReport(false)} />}
+
+      {/* 1. Header, year report & Excel export */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
         <div>
           <h2 className="text-2xl font-black text-slate-900 dark:text-white leading-tight">
@@ -254,13 +233,30 @@ export const Reports: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={exportToCSV}
-          className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-500 dark:hover:bg-emerald-600 text-white font-bold text-xs rounded-xl shadow-md flex items-center gap-2 cursor-pointer transition-transform self-stretch sm:self-auto justify-center"
-        >
-          <Download className="w-4 h-4" />
-          <span>{t.exportCSV}</span>
-        </button>
+        <div className="flex flex-col sm:items-end gap-1.5 self-stretch sm:self-auto">
+          <div className="flex gap-2">
+            <button
+              onClick={() => setShowYearReport(true)}
+              className="flex-1 sm:flex-initial px-4 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-500 dark:hover:bg-emerald-600 text-white font-bold text-xs rounded-xl shadow-md flex items-center gap-2 cursor-pointer transition-colors justify-center"
+            >
+              <Printer className="w-4 h-4" />
+              <span>{language === 'ar' ? 'طباعة تقرير السنة' : 'Print year report'}</span>
+            </button>
+            <button
+              onClick={exportToExcel}
+              disabled={exporting}
+              className="flex-1 sm:flex-initial px-4 py-2.5 bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 disabled:opacity-50 font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer transition-colors justify-center"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>{t.exportExcel}</span>
+            </button>
+          </div>
+          {exportError && (
+            <p role="alert" className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+              {language === 'ar' ? 'تعذّر حفظ ملف Excel. حاول مرة أخرى.' : 'The Excel file could not be saved. Try again.'}
+            </p>
+          )}
+        </div>
       </div>
 
       {/* 2. PREMIUM AI ADVISOR CARD - "Advisor's Corner" */}
