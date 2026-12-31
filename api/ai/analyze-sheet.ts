@@ -62,7 +62,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const prompt = `
         Analyze the following pasted spreadsheet table / CSV rows. Do not validate categories against any predefined lists; preserve whatever custom category label is present in the sheet of the user.
-        Format all dates as ISO YYYY-MM-DD. If year is missing of or ambiguous, assume year 2026.
+        Format all dates as ISO YYYY-MM-DD. Today is ${new Date().toISOString().slice(0, 10)}. If the year is missing or ambiguous, use the most recent year that does not put the date in the future.
         Currency should be designated strictly as "LYD" or "USD". If not found or contains 'د.ل' or 'دينار' use "LYD", if contains '$' or 'دولار' or 'USD' use "USD". Default to LYD.
         Ensure transaction types are either 'income' (for wages, entry, profit, revenue, deposit, etc) or 'expense' (for bills, purchases, spent, exit, shopping, etc).
 

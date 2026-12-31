@@ -178,7 +178,7 @@ export const Settings: React.FC = () => {
       projects: inlinedProjects,
     });
     const c = backupCounts(backup);
-    downloadBackup(backup);
+    if (!(await downloadBackup(backup))) return;
     setBackupMessage(
       language === 'ar'
         ? `تم تنزيل النسخة: ${c.wallets} محفظة، ${c.categories} تصنيف، ${c.incomes} دخل، ${c.expenses} مصروف، ${c.debts} دين، ${c.plannedPurchases} مشترى مخطط، ${c.savingsGroups} جمعية، ${c.projects} مشروع.`

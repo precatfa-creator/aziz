@@ -243,6 +243,10 @@ function mapWallet(row: any): Wallet {
   };
 }
 
+/** Oldest first. The database returns rows in storage order, which editing changes. */
+const byCreation = (a: Wallet, b: Wallet) =>
+  a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id);
+
 function mapDebt(row: any): Debt {
   return {
     id: row.id,
@@ -838,7 +842,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       );
 
     if (walletsRes.error) logSupabaseError(walletsRes.error, "wallets/list");
-    else setWallets((walletsRes.data || []).map(mapWallet));
+    else setWallets((walletsRes.data || []).map(mapWallet).sort(byCreation));
 
     if (commentsRes.error) logSupabaseError(commentsRes.error, "comments/list");
     else
@@ -939,7 +943,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         );
         break;
       case "wallets":
-        setWallets(rows.map(mapWallet));
+        setWallets(rows.map(mapWallet).sort(byCreation));
         break;
       case "comments":
         setComments(
@@ -2854,7 +2858,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           : originalType === "savings_group"
             ? { table: "savings_groups", mapper: mapSavingsGroup, setter: setSavingsGroups as (v: any[]) => void, sort: undefined }
             : originalType === "wallet"
-              ? { table: "wallets", mapper: mapWallet, setter: setWallets as (v: any[]) => void, sort: undefined }
+              ? { table: "wallets", mapper: mapWallet, setter: setWallets as (v: any[]) => void, sort: byCreation }
               : originalType === "debt"
                 ? { table: "debts", mapper: mapDebt, setter: setDebts as (v: any[]) => void, sort: undefined }
                 : { table: "comments", mapper: mapComment, setter: setComments as (v: any[]) => void, sort: (a: TransactionComment, b: TransactionComment) => a.createdAt.getTime() - b.createdAt.getTime() };

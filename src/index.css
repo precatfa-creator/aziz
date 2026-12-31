@@ -35,13 +35,16 @@
 /* Native controls (selects, date pickers, scrollbars) follow the theme too;
    without this they stayed light inside dark forms. */
 :root { color-scheme: light; }
-.dark { color-scheme: dark; }
+/* Screen only, like the dark slate scale below: paper is always light, and a
+   dark scheme would print the page margins black. */
+@media screen { .dark { color-scheme: dark; } }
 
 /* Dark mode is calm neutral black rather than navy. Every dark: utility in the
    components is written against slate, so the slate scale itself is redrawn as
    soft graphite inside .dark (the same <html> element as :root, so the
    half-steps above mix from these values). Pure white text is eased to an
    off-white so it doesn't glare against black. Light mode is untouched. */
+@media screen {
 .dark {
   --color-slate-950: #0e0e10;
   --color-slate-900: #17171a;
@@ -64,6 +67,7 @@
   --color-slate-250: #cacad0;
   --color-slate-150: #dddde2;
   --color-white: #ececef;
+}
 }
 
 /* Keyboard focus for every control that doesn't style its own. Base layer, so
@@ -232,8 +236,8 @@ body {
 }
 
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
 }
 
 ::-webkit-scrollbar-track {
@@ -242,7 +246,7 @@ body {
 
 ::-webkit-scrollbar-thumb {
   background: #cbd5e1;
-  border-radius: 3px;
+  border-radius: 2px;
 }
 
 .dark ::-webkit-scrollbar-thumb {
@@ -348,9 +352,41 @@ body {
     break-before: page;
   }
 
-  #statement-print tr {
+  #statement-print tr,
+  #statement-print svg {
     break-inside: avoid;
   }
+
+  #statement-print h2 {
+    break-after: avoid;
+  }
+
+  /* Page number; browsers without margin boxes simply leave it out. */
+  @page {
+    @bottom-center {
+      content: counter(page) " / " counter(pages);
+      direction: ltr;
+      font: 9px sans-serif;
+      color: #64748b;
+    }
+  }
+
+  /* The AI review comes as markdown, which Tailwind's reset leaves unstyled. */
+  .print-markdown {
+    font-size: 12px;
+    line-height: 1.75;
+  }
+  .print-markdown :is(h1, h2, h3, h4) {
+    font-size: 14px;
+    font-weight: 900;
+    margin: 12px 0 4px;
+    break-after: avoid;
+  }
+  .print-markdown p { margin: 0 0 6px; }
+  .print-markdown ul { list-style: disc; padding-inline-start: 18px; }
+  .print-markdown ol { list-style: decimal; padding-inline-start: 18px; }
+  .print-markdown li { margin-bottom: 4px; break-inside: avoid; }
+  .print-markdown strong { font-weight: 800; }
 
   #statement-print * {
     print-color-adjust: exact;

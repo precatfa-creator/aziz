@@ -19,7 +19,9 @@ import {
   FileText,
   BadgeAlert,
   HandCoins,
-  AlertTriangle
+  AlertTriangle,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -32,8 +34,10 @@ import {
   Pie, 
   Cell 
 } from 'recharts';
-import { isSpending, walletTotals } from '../lib/walletBalance';
-import { debtSummary } from '../lib/debtTotals';
+import { countsInTotal, isSpending, walletTotals } from '../lib/walletBalance';
+import { lastMonths } from '../lib/financeReport';
+import { setAmountsVisible, useAmountsVisible } from '../lib/amountPrivacy';
+import { debtSummary, localDateString } from '../lib/debtTotals';
 
 export interface DashboardProps {
   setCurrentTab?: (tab: string) => void;
@@ -69,7 +73,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
   // balances have always counted toward the income stat here, and dropping them
   // would restate every past month. That is a separate call to make — this
   // change only removes the movements, which never belonged in the number.
-  const earnings = incomes.filter((i) => !i.transferId);
+  const earnings = incomes.filter((i) => !i.transferId && !i.debtRole);
+  const amountsVisible = useAmountsVisible();
 
   const [activeCurrency, setActiveCurrency] = useState<'LYD' | 'USD' | 'MERGED'>('MERGED');
   
@@ -84,6 +89,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
   // Not ar-LY: its locale data swaps the separators (4.121,30). Plain Arabic
   // gives 4,121.30, and nu-latn pins Latin digits on older WebViews.
   const formatMoney = (val: number, currCode: string) => {
+    if (!amountsVisible) return '••••••';
     return new Intl.NumberFormat(language === 'ar' ? 'ar-u-nu-latn' : 'en-US', {
       style: 'currency',
       currency: currCode === 'MERGED' ? 'LYD' : currCode,
@@ -121,13 +127,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
     // Per currency and per compartment, so the card/cash split converts at the
     // same rate the total does and the two parts always add up to it.
     const sum = { LYD: { onCard: 0, inCash: 0 }, USD: { onCard: 0, inCash: 0 } };
-    let hidden = 0;
 
     wallets.forEach(w => {
-      // Hiding a wallet only removes its card from the overview. Its money is
-      // still the user's unless the wallet was explicitly opted out of the
-      // total, which is the separate `countInTotal` switch.
-      if (w.countInTotal === false) return;
+      if (!countsInTotal(w)) return;
 
       // `total`, not `onCard`: cash withdrawn from a card is still money you own,
       // so net worth must count it even though the card itself reads zero. And
@@ -137,12 +139,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
       // wallets screen already do, and excluding imported opening activity here
       // was what made the two totals disagree.
       walletTotals(w, allIncomes, allExpenses).forEach((bal) => {
-        if (activeCurrency === 'MERGED') {
-          const value = getMergedLYD(bal.total, bal.currency);
-          if (w.isHidden) hidden += value;
-        } else if (bal.currency === activeCurrency && w.isHidden) {
-          hidden += bal.total;
-        }
         sum[bal.currency].onCard += bal.onCard;
         sum[bal.currency].inCash += bal.inCash;
       });
@@ -154,11 +150,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
         : sum[activeCurrency as 'LYD' | 'USD'][part];
     const onCard = pick('onCard');
     const inCash = pick('inCash');
-    return { total: onCard + inCash, onCard, inCash, hidden };
+    return { total: onCard + inCash, onCard, inCash };
   };
 
   const stats = getTotals();
-  const { total: walletsBalance, onCard: balanceOnCard, inCash: balanceInCash, hidden: hiddenWalletsBalance } = getWalletsBalance();
+  const { total: walletsBalance, onCard: balanceOnCard, inCash: balanceInCash } = getWalletsBalance();
   const debtsSummary = debtSummary(debts, allIncomes, allExpenses);
 
   // Combine trans for recent list
@@ -172,9 +168,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
     // Collect distinct months
     const monthMap: Record<string, { income: number; expense: number }> = {};
     
-    // Default months if empty
-    const defaultMonths = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05'];
-    defaultMonths.forEach(m => {
+    lastMonths(localDateString(), 5).forEach(m => {
       monthMap[m] = { income: 0, expense: 0 };
     });
 
@@ -182,19 +176,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
       const month = i.date.substring(0, 7);
       const val = activeCurrency === 'MERGED' ? getMergedLYD(i.amount, i.currency) : (i.currency === activeCurrency ? i.amount : 0);
       if (monthMap[month]) monthMap[month].income += val;
-      else if (i.date.includes('2026')) monthMap[month] = { income: val, expense: 0 };
     });
 
     spending.forEach(e => {
       const month = e.date.substring(0, 7);
       const val = activeCurrency === 'MERGED' ? getMergedLYD(e.amount, e.currency) : (e.currency === activeCurrency ? e.amount : 0);
       if (monthMap[month]) monthMap[month].expense += val;
-      else if (e.date.includes('2026')) monthMap[month] = { income: 0, expense: val };
     });
 
     return Object.entries(monthMap)
       .sort((x, y) => x[0].localeCompare(y[0]))
-      .slice(-5)
       .map(([month, data]) => {
         const dObj = new Date(month + '-02');
         const formattedMonth = dObj.toLocaleDateString(language === 'ar' ? 'ar-LY' : 'en-US', { month: 'short' });
@@ -343,10 +334,22 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
         {/* Card A: Net Current Balance (Wallets Balance) */}
         <div className="driver-tour-balance relative overflow-hidden glass-card p-6 rounded-3xl flex justify-between items-center group shadow-md shadow-brand-teal/5">
           <div className="space-y-2 relative z-10">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block uppercase tracking-wider">
-              {language === 'ar' ? 'الرصيد الحالي (إجمالي المحافظ)' : 'Current Balance (Total Wallets)'}
-            </span>
-            <h3 className={`text-4xl md:text-5xl font-black ${walletsBalance >= 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-rose-500'}`}>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block uppercase tracking-wider">
+                {language === 'ar' ? 'الرصيد الحالي (إجمالي المحافظ)' : 'Current Balance (Total Wallets)'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAmountsVisible(!amountsVisible)}
+                aria-pressed={amountsVisible}
+                aria-label={amountsVisible ? (language === 'ar' ? 'إخفاء المبالغ' : 'Hide amounts') : (language === 'ar' ? 'إظهار المبالغ' : 'Show amounts')}
+                title={amountsVisible ? (language === 'ar' ? 'إخفاء المبالغ' : 'Hide amounts') : (language === 'ar' ? 'إظهار المبالغ' : 'Show amounts')}
+                className="-my-2 p-2.5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-brand-teal hover:bg-slate-100 dark:hover:bg-slate-800/60 focus-visible:outline-2 focus-visible:outline-brand-teal cursor-pointer transition-colors"
+              >
+                {amountsVisible ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
+            </div>
+            <h3 className={`text-4xl md:text-5xl font-black ${!amountsVisible ? 'text-slate-400 dark:text-slate-500' : walletsBalance >= 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-rose-500'}`}>
               {formatMoney(walletsBalance, activeCurrency)}
             </h3>
             {/* Same rule as the wallet card: split only once cash exists. */}
@@ -366,26 +369,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
                     className="-mx-1.5 px-1.5 py-0.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800/60 focus-visible:outline-2 focus-visible:outline-brand-teal transition-colors"
                   >
                     <span className="text-slate-400 font-medium">{part.label}</span>{' '}
-                    <span className={part.value < 0 ? 'text-rose-500' : part.tone}>{formatMoney(part.value, activeCurrency)}</span>
+                    <span className={amountsVisible && part.value < 0 ? 'text-rose-500' : part.tone}>{formatMoney(part.value, activeCurrency)}</span>
                   </button>
                 ))}
               </div>
             )}
-            {hiddenWalletsBalance !== 0 && (
-              <button
-                type="button"
-                onClick={() => setCurrentTab?.('wallets')}
-                className="-mx-1.5 px-1.5 py-0.5 rounded-lg text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
-              >
-                {language === 'ar' ? 'منها' : 'of which'}{' '}
-                <span className="text-slate-700 dark:text-slate-200 font-mono">
-                  {formatMoney(hiddenWalletsBalance, activeCurrency)}
-                </span>{' '}
-                {language === 'ar' ? 'في محافظ مخفية' : 'in hidden wallets'}
-              </button>
-            )}
           </div>
-          <div className={`w-12 h-12 rounded-2xl flex items-center justify-center relative z-10 ${walletsBalance >= 0 ? 'bg-brand-teal/20 text-teal-600 dark:bg-brand-teal/10 dark:text-brand-teal' : 'bg-red-50 dark:bg-red-950/45 text-red-500'}`}>
+          <div className={`w-12 h-12 rounded-2xl flex items-center justify-center relative z-10 ${!amountsVisible || walletsBalance >= 0 ? 'bg-brand-teal/20 text-teal-600 dark:bg-brand-teal/10 dark:text-brand-teal' : 'bg-red-50 dark:bg-red-950/45 text-red-500'}`}>
             <Wallet className="w-6 h-6" />
           </div>
           <div className="absolute left-0 right-0 bottom-0 h-1.5 opacity-60 bg-brand-teal" />
@@ -624,13 +614,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
             <span className="w-2.5 h-2.5 bg-emerald-500 rounded-full" />
             {t.monthlyTrends}
           </h3>
-          <div className="h-64 w-full text-xs">
+          <div dir="ltr" className="h-64 w-full text-xs">
             {barData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%" minHeight={1} minWidth={1}>
-                <BarChart data={barData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
+                <BarChart data={barData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                   <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} />
-                  <Tooltip cursor={{ fill: 'rgba(16,185,129,0.05)' }} contentStyle={{ borderRadius: 12 }} />
+                  <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} tick={amountsVisible} />
+                  {amountsVisible && <Tooltip cursor={{ fill: 'rgba(16,185,129,0.05)' }} contentStyle={{ borderRadius: 12 }} />}
                   <Bar dataKey={t.totalIncome} fill="#10b981" radius={[4, 4, 0, 0]} />
                   <Bar dataKey={t.totalExpenses} fill="#f43f5e" radius={[4, 4, 0, 0]} />
                 </BarChart>
@@ -665,7 +655,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip />
+                {amountsVisible && <Tooltip />}
               </PieChart>
             </ResponsiveContainer>
           </div>

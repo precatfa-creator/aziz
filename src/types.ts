@@ -110,8 +110,8 @@ export interface Wallet {
   icon: string;
   isHidden?: boolean;
   /**
-   * Whether this wallet contributes to the dashboard's total balance. Hiding a
-   * wallet only hides its card; this is the separate opt-out from net worth.
+   * Whether this wallet contributes to the dashboard's total balance while it is
+   * visible. A hidden wallet is always out of the total (see `countsInTotal`).
    * Undefined reads as true: every wallet written before the setting counted.
    */
   countInTotal?: boolean;

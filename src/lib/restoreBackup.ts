@@ -97,6 +97,8 @@ export async function restoreBackup(
     count_in_total: w.countInTotal ?? true,
     // Backups made before the setting existed hold wallets that were all cards.
     is_card: w.isCard ?? true,
+    // Wallets are listed oldest first, so a restore must not reset their age.
+    ...(w.createdAt ? { created_at: new Date(w.createdAt).toISOString() } : {}),
   }));
   await insertChunked(supabase, 'wallets', walletRows);
 

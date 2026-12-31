@@ -221,7 +221,7 @@ export const Auth: React.FC = () => {
       finalCtaSubtitle: "خطوة واحدة تضمن لك راحة البال ومراقبة مصروفاتك بشكل مرتب وبسيط.",
       finalCtaBtn: "تسجيل الدخول الآمن",
       finalCtaNote: "مجاني وبسيط للبدء — لا توجد أي بطاقات مصرفية مطلوبة.",
-      rights: "جميع الحقوق محفوظة لعزيز © 2026. رتب دخلك ومستقبلك بحكمة.",
+      rights: `جميع الحقوق محفوظة لعزيز © ${new Date().getFullYear()}. رتب دخلك ومستقبلك بحكمة.`,
       aboutTitle: "عزيز: رفيقك المالي العربي",
       aboutDesc: "تم تطوير هذا التطبيق لمساعدة المجتمعات في منطقة شمال أفريقيا والشرق الأوسط على تحسين رفاهيتهم وتوطيد مبدأ الإدخار والتكافل التشاركي."
     },
@@ -394,7 +394,7 @@ export const Auth: React.FC = () => {
       finalCtaSubtitle: "A single clean click connects you to modern income monitors, savings coordinators, and smart reports.",
       finalCtaBtn: "Secure Sign In",
       finalCtaNote: "Completely free to start — no payment credentials, bank cards or subscription required.",
-      rights: "All Rights Reserved to Aziz © 2026. Conscious wealth building.",
+      rights: `All Rights Reserved to Aziz © ${new Date().getFullYear()}. Conscious wealth building.`,
       aboutTitle: "Aziz: Your Friendly Financial Assistant",
       aboutDesc: "Designed to help users in North Africa and the Middle East enhance financial literacy, build savings, and collaborate in rotating saving Jamiyas."
     }

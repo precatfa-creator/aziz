@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { saveFile } from './saveFile';
 import type { AzizBackup } from './restoreBackup';
 import type {
   Category,
@@ -80,15 +81,8 @@ export function backupCounts(backup: AzizBackup) {
   };
 }
 
-/** Triggers a browser download of the backup as a dated .json file. */
-export function downloadBackup(backup: AzizBackup) {
+/** Saves the backup as a dated .json file. */
+export function downloadBackup(backup: AzizBackup): Promise<boolean> {
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `aziz-backup-${new Date().toISOString().split('T')[0]}.json`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  return saveFile(`aziz-backup-${new Date().toISOString().split('T')[0]}.json`, blob);
 }

@@ -33,10 +33,9 @@ direct Postgres connection (`POSTGRES_URL_NON_POOLING` in `.env.local`).
    wallet, and offers to start an exchange at the saved rate.
 4. **Historical rows.** Closing balances use every row. Historical rows are
    excluded only from period stats (income/expense cards, charts, recent list).
-5. **Hidden wallets.** `wallets.count_in_total` defaults to true. Hiding a wallet
-   from the dashboard no longer removes it from net worth; a separate switch
-   opts a wallet out of the total. The dashboard shows how much of the total sits
-   in hidden wallets.
+5. **Hidden wallets.** Changed in v1.16.0: a hidden wallet is never part of the
+   dashboard total (`countsInTotal`). `wallets.count_in_total` (default true)
+   still opts a visible wallet out of the total.
 6. **Debts.** A debt is an independent obligation with a direction
    (`owed_to_me` / `i_owe`), original `amount`, currency and status. The initial
    lending/borrowing is also a real ledger row linked with `debt_id` and
