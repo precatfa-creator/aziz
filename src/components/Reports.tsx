@@ -24,8 +24,7 @@ import ReactMarkdown from 'react-markdown';
 import { buildLedgerContext } from '../lib/aiContext';
 import { trimChatHistory, type ChatTurn } from '../lib/chatHistory';
 import { apiUrl } from '../lib/apiUrl';
-import { isSpending } from '../lib/walletBalance';
-import { buildFinanceReport } from '../lib/financeReport';
+import { buildFinanceReport, isReportSpending, reportRows } from '../lib/financeReport';
 import { buildWorkbook } from '../lib/exportExcel';
 import { saveFile } from '../lib/saveFile';
 import { localDateString } from '../lib/debtTotals';
@@ -47,8 +46,9 @@ export const Reports: React.FC = () => {
     setHideHistoricalData
   } = useApp();
 
-  const incomes = hideHistoricalData ? allIncomes.filter(i => !i.isHistorical) : allIncomes;
-  const expenses = hideHistoricalData ? allExpenses.filter(e => !e.isHistorical) : allExpenses;
+  const { incomes, expenses } = reportRows({
+    wallets, incomes: allIncomes, expenses: allExpenses, skipHistorical: hideHistoricalData,
+  });
 
   const [activeGrouping, setActiveGrouping] = useState<'week' | 'month' | 'year'>('month');
   const [activeCurrency, setActiveCurrency] = useState<'LYD' | 'USD'>('LYD');
@@ -111,7 +111,7 @@ export const Reports: React.FC = () => {
       }
 
       if (tx.type === 'income' && !tx.transferId && !tx.debtRole) reportList[groupKey].income += tx.amount;
-      if (tx.type === 'expense' && isSpending(tx)) reportList[groupKey].expense += tx.amount;
+      if (tx.type === 'expense' && isReportSpending(tx)) reportList[groupKey].expense += tx.amount;
       reportList[groupKey].txs.push(tx);
     });
 
@@ -155,7 +155,7 @@ export const Reports: React.FC = () => {
     const currencyIncomes = incomes.filter(i => i.currency === activeCurrency && !i.transferId && !i.debtRole);
     // The advisor is asked how much is being spent; a withdrawal is not spending
     // and would otherwise read as an extra month of outgoings.
-    const currencyExpenses = expenses.filter(e => e.currency === activeCurrency && isSpending(e));
+    const currencyExpenses = expenses.filter(e => e.currency === activeCurrency && isReportSpending(e));
 
     try {
       const response = await fetch(apiUrl('/api/ai/advise'), {

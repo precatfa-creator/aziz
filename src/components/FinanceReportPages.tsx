@@ -58,6 +58,7 @@ export const FinanceReportPages: React.FC<{
   const long = r.buckets.length > 12;
   const manyYears = new Set(r.buckets.map((b) => b.key.slice(0, 4))).size > 1;
   const net = r.merged.income - r.merged.spending;
+  const hasOutside = r.outsideExpenses.length > 0;
   const active = r.buckets.filter((b) => b.income || b.spending);
   const best = active.length > 1 ? active.reduce((a, b) => (b.net > a.net ? b : a)) : null;
   const worst = active.length > 1 ? active.reduce((a, b) => (b.spending > a.spending ? b : a)) : null;
@@ -79,11 +80,14 @@ export const FinanceReportPages: React.FC<{
     [ar ? 'الرصيد الافتتاحي' : 'Opening balance', 'opening', ''],
     [ar ? 'الدخل' : 'Income', 'income', '+'],
     [ar ? 'المصروف' : 'Spending', 'spending', '−'],
+    [ar ? 'منه مدفوع من خارج المحافظ' : 'Of it, paid from outside the wallets', 'outside', '+'],
+    [ar ? 'أرصدة بداية غير محسوبة ضمن الدخل' : 'Starting balances excluded from income', 'starting', '+'],
+    [ar ? 'تسوية عمليات غير مرتبطة بمحفظة' : 'Adjustment for entries without a wallet', 'unlinked', ''],
     [ar ? 'وارد من الديون' : 'Received through debts', 'debtIn', '+'],
     [ar ? 'صادر للديون' : 'Paid out through debts', 'debtOut', '−'],
     [ar ? 'تحويلات وفروق أخرى' : 'Transfers and other differences', 'other', ''],
   ];
-  const shown = lines.filter(([, k]) => !['debtIn', 'debtOut', 'other'].includes(k) || r.merged[k] !== 0 || r.byCurrency.some((t) => t[k] !== 0));
+  const shown = lines.filter(([, k]) => !['outside', 'starting', 'unlinked', 'debtIn', 'debtOut', 'other'].includes(k) || r.merged[k] !== 0 || r.byCurrency.some((t) => t[k] !== 0));
   // With one currency the merged column would only repeat it.
   const columns: { label: string; c: Currency; t: Totals }[] = [
     ...r.byCurrency.map((t) => ({ label: t.currency === 'LYD' ? (ar ? 'دينار' : 'LYD') : (ar ? 'دولار' : 'USD'), c: t.currency, t })),
@@ -143,11 +147,12 @@ export const FinanceReportPages: React.FC<{
             [ar ? 'الرصيد الختامي' : 'Closing balance', r.merged.closing],
             [ar ? 'صافي الدخل والمصروف' : 'Net of income and spending', net],
             [ar ? 'إجمالي الدخل' : 'Total income', r.merged.income],
-            [ar ? 'إجمالي المصروف' : 'Total spending', r.merged.spending],
-          ].map(([label, value]) => (
+            [ar ? 'إجمالي المصروف' : 'Total spending', r.merged.spending, hasOutside && `${ar ? 'منه من خارج المحافظ:' : 'Of it, outside the wallets:'} ${m(r.merged.outside)}`],
+          ].map(([label, value, note]) => (
             <div key={label as string} className="border border-slate-300 rounded-lg p-3">
               <div className="text-[11px] font-bold text-slate-600">{label}</div>
               <div className="text-xl font-black mt-0.5">{m(value as number)}</div>
+              {note && <div className="text-[10px] text-slate-600 mt-0.5">{note}</div>}
             </div>
           ))}
         </div>
@@ -182,7 +187,7 @@ export const FinanceReportPages: React.FC<{
                 {best && <tr><td className={cell}>{best.key.length === 4 ? (ar ? 'أفضل سنة (أعلى صافٍ)' : 'Best year (highest net)') : (ar ? 'أفضل شهر (أعلى صافٍ)' : 'Best month (highest net)')}</td><td className={`${cell} font-bold`}>{named(best.key)}</td><td className={num} dir="ltr">{m(best.net)}</td></tr>}
                 {worst && worst.spending > 0 && <tr><td className={cell}>{ar ? 'الأعلى صرفاً' : 'Highest spending'}</td><td className={`${cell} font-bold`}>{named(worst.key)}</td><td className={num} dir="ltr">{m(worst.spending)}</td></tr>}
                 {r.categories[0] && <tr><td className={cell}>{ar ? 'أكبر تصنيف صرف' : 'Largest spending category'}</td><td className={`${cell} font-bold`}>{categoryLabel(r.categories[0].id, categories, ar)}</td><td className={num} dir="ltr">{m(r.categories[0].amount)}</td></tr>}
-                {r.merged.income > 0 && <tr><td className={cell}>{ar ? 'نسبة ما تبقّى من الدخل' : 'Share of income kept'}</td><td className={cell} /><td className={num} dir="ltr">{fixed2((net / r.merged.income) * 100).replace(/\.?0+$/, '')}%</td></tr>}
+                {r.merged.income > 0 && net + r.merged.outside >= 0 && <tr><td className={cell}>{ar ? 'نسبة ما تبقّى من الدخل' : 'Share of income kept'}</td><td className={cell} /><td className={num} dir="ltr">{fixed2(((net + r.merged.outside) / r.merged.income) * 100).replace(/\.?0+$/, '')}%</td></tr>}
               </tbody>
             </table>
           </>
@@ -207,7 +212,9 @@ export const FinanceReportPages: React.FC<{
         )}
 
         <p className="text-[9.5px] text-slate-500 mt-4 leading-relaxed">
-          {ar ? 'لا تدخل التحويلات والسحب النقدي والديون في الدخل أو المصروف.' : 'Transfers, cash withdrawals and debts are not counted as income or spending.'}
+          {ar ? 'لا تدخل التحويلات والسحوبات النقدية المسجّلة كحركات داخلية والديون في الدخل أو المصروف.' : 'Recorded transfers, cash withdrawals and debts are not counted as income or spending.'}
+          {r.merged.unlinked !== 0 && (ar ? ' قد تتضمن القيود المستوردة تحويلات غير مميّزة. راجعها في ملف إكسل.' : ' Imported entries may include unmarked transfers. Review them in Excel.')}
+          {hasOutside && (ar ? ' يشمل المصروف ما دُفع من خارج المحافظ (كالذهب)، ولا ينقص ذلك من رصيدها.' : ' Spending includes costs paid from outside the wallets (such as gold); these do not reduce their balance.')}
           {r.excludedWallets > 0 && (ar ? ` لا يشمل التقرير المحافظ المخفية أو المستبعدة من الإجمالي (${r.excludedWallets}).` : ` Hidden wallets and wallets left out of the total are not included (${r.excludedWallets}).`)}
           {usesUsd && (ar ? ' حُوّل الدولار إلى الدينار بسعر الصرف الحالي في التطبيق.' : ' Dollars are converted at the app’s current rate.')}
         </p>
@@ -240,6 +247,7 @@ export const FinanceReportPages: React.FC<{
               <th className={`${cell} text-start`}>{ar ? 'الفترة' : 'Period'}</th>
               <th className={`${cell} text-end`} dir="ltr">{ar ? 'الدخل' : 'Income'}</th>
               <th className={`${cell} text-end`} dir="ltr">{ar ? 'المصروف' : 'Spending'}</th>
+              {hasOutside && <th className={`${cell} text-end`} dir="ltr">{ar ? 'منه من خارج المحافظ' : 'Of it, outside'}</th>}
               <th className={`${cell} text-end`} dir="ltr">{ar ? 'الصافي' : 'Net'}</th>
               <th className={`${cell} text-end`} dir="ltr">{ar ? 'الرصيد' : 'Balance'}</th>
             </tr>
@@ -248,12 +256,12 @@ export const FinanceReportPages: React.FC<{
             {r.buckets.map((b) => (
               <tr key={b.key}>
                 <td className={`${cell} font-bold`}>{named(b.key)}</td>
-                {[b.income, b.spending, b.net, b.closing].map((v, i) => <td key={i} className={num} dir="ltr">{v || i === 3 ? m(v) : '—'}</td>)}
+                {[b.income, b.spending, ...(hasOutside ? [b.outside] : []), b.net, b.closing].map((v, i, all) => <td key={i} className={num} dir="ltr">{v || i === all.length - 1 ? m(v) : '—'}</td>)}
               </tr>
             ))}
             <tr className="font-black bg-slate-50">
               <td className={cell}>{ar ? 'المجموع' : 'Total'}</td>
-              {[r.merged.income, r.merged.spending, net, r.merged.closing].map((v, i) => <td key={i} className={num} dir="ltr">{m(v)}</td>)}
+              {[r.merged.income, r.merged.spending, ...(hasOutside ? [r.merged.outside] : []), net, r.merged.closing].map((v, i) => <td key={i} className={num} dir="ltr">{m(v)}</td>)}
             </tr>
           </tbody>
         </table>
@@ -265,23 +273,83 @@ export const FinanceReportPages: React.FC<{
         {r.categories.length ? categoryTable(r.categories, SPENDING) : none}
         <h2 className={`${h2} mt-5`}>{ar ? 'الدخل حسب التصنيف' : 'Income by category'}</h2>
         {r.incomeCategories.length ? categoryTable(r.incomeCategories, INCOME) : none}
-        {!masked && r.topExpenses.length > 0 && (
-          <div className="mt-5">
-            <h2 className={h2}>{ar ? 'أكبر المصاريف' : 'Largest expenses'}</h2>
-            <table className="w-full border-collapse">
-              <tbody>
-                {r.topExpenses.map((e) => (
-                  <tr key={e.id}>
-                    <td className={`${cell} whitespace-nowrap`} dir="ltr" style={{ textAlign: ar ? 'right' : 'left' }}>{e.date.slice(0, 10)}</td>
-                    <td className={cell} dir="auto">{e.title}</td>
-                    <td className={num} dir="ltr">{m(e.amount, e.currency)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
       </section>
+
+      {(hasOutside || (!masked && r.topExpenses.length > 0) || r.negativeBalances.length > 0) && (
+        <section className="stmt">
+          {header(ar ? 'تفاصيل المصروف ومراجعة الأرصدة' : 'Spending details and balance review')}
+          {hasOutside && (
+            <div>
+              <h2 className={h2}>{ar ? 'مصاريف مدفوعة من خارج المحافظ' : 'Costs paid from outside the wallets'}</h2>
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr className={head}>
+                    <th className={`${cell} text-start`}>{ar ? 'التاريخ' : 'Date'}</th>
+                    <th className={`${cell} text-start`}>{ar ? 'المصدر' : 'Paid from'}</th>
+                    <th className={`${cell} text-start`}>{masked ? (ar ? 'التصنيف' : 'Category') : (ar ? 'البيان' : 'Description')}</th>
+                    <th className={`${cell} text-end`} dir="ltr">{ar ? 'المبلغ' : 'Amount'}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.outsideExpenses.map((e) => (
+                    <tr key={e.id}>
+                      <td className={`${cell} whitespace-nowrap`}><bdi dir="ltr">{e.date.slice(0, 10)}</bdi></td>
+                      <td className={`${cell} font-bold`}><bdi>{e.externalSource}</bdi></td>
+                      <td className={cell}><bdi>{masked ? categoryLabel(e.categoryId, categories, ar) : e.title}</bdi></td>
+                      <td className={num} dir="ltr">{m(e.amount, e.currency)}</td>
+                    </tr>
+                  ))}
+                  {r.outsideExpenses.length > 1 && (
+                    <tr className="font-black bg-slate-50">
+                      <td className={cell} colSpan={3}>{ar ? 'المجموع' : 'Total'}{usesUsd && (ar ? ' (بالدينار)' : ' (in LYD)')}</td>
+                      <td className={num} dir="ltr">{m(r.merged.outside)}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {!masked && r.topExpenses.length > 0 && (
+            <div className="mt-5 break-inside-avoid">
+              <h2 className={h2}>{ar ? 'أكبر المصاريف' : 'Largest expenses'}</h2>
+              <table className="w-full border-collapse">
+                <tbody>
+                  {r.topExpenses.map((e) => (
+                    <tr key={e.id}>
+                      <td className={`${cell} whitespace-nowrap`} dir="ltr" style={{ textAlign: ar ? 'right' : 'left' }}>{e.date.slice(0, 10)}</td>
+                      <td className={cell}><bdi>{e.title}</bdi>{e.externalSource && <span className="text-slate-600"> — {ar ? 'خارجي: ' : 'Outside: '}<bdi>{e.externalSource}</bdi></span>}</td>
+                      <td className={num} dir="ltr">{m(e.amount, e.currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {r.negativeBalances.length > 0 && (
+            <div className="mt-5 break-inside-avoid [&_td]:py-1 [&_th]:py-1">
+              <h2 className={h2}>{ar ? 'أرصدة سالبة في نهاية الفترة' : 'Negative balances at period end'}</h2>
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr className={head}>
+                    <th className={`${cell} text-start`}>{ar ? 'الفترة' : 'Period'}</th>
+                    <th className={`${cell} text-start`}>{ar ? 'المحفظة' : 'Wallet'}</th>
+                    <th className={`${cell} text-end`}>{ar ? 'الرصيد' : 'Balance'}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.negativeBalances.map(x => (
+                    <tr key={`${x.period}-${x.wallet.id}-${x.currency}`}>
+                      <td className={cell}><bdi dir="ltr">{x.period}</bdi></td>
+                      <td className={cell}><bdi>{x.wallet.name}</bdi></td>
+                      <td className={num} dir="ltr">{m(x.balance, x.currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="stmt">
         {header(ar ? 'حالة المحافظ' : 'Wallet status')}
@@ -341,7 +409,7 @@ export function reviewFacts(r: FinanceReport, categories: Category[], ar: boolea
   const t = r.merged;
   return [
     `Period: ${period} (${r.from} to ${r.to}). All amounts in LYD unless marked. 1 USD = ${rate} LYD.`,
-    `Opening balance ${n(t.opening)}; income ${n(t.income)}; spending ${n(t.spending)}; net ${n(t.income - t.spending)}; debt money in (borrowed by me, or collected from people who owed me) ${n(t.debtIn)}; debt money out (lent by me, or repaid to people I owed) ${n(t.debtOut)}; transfers and other differences ${n(t.other)}; closing balance ${n(t.closing)}.`,
+    `Opening balance ${n(t.opening)}; income ${n(t.income)}; spending ${n(t.spending)}${t.outside ? `, of which ${n(t.outside)} was paid from outside the wallets (${[...new Set(r.outsideExpenses.map((e) => e.externalSource!.slice(0, 40)))].slice(0, 5).join(', ')}) and did not reduce their balance` : ''}; net ${n(t.income - t.spending)}; starting balances excluded from income ${n(t.starting)}; correction for imported entries that belong to no wallet ${n(t.unlinked)}; debt money in (borrowed by me, or collected from people who owed me) ${n(t.debtIn)}; debt money out (lent by me, or repaid to people I owed) ${n(t.debtOut)}; transfers and other differences ${n(t.other)}; closing balance ${n(t.closing)}.`,
     `Open debts today: owed to me ${n(owed.owedToMe.LYD)} LYD and ${n(owed.owedToMe.USD)} USD; I owe ${n(owed.iOwe.LYD)} LYD and ${n(owed.iOwe.USD)} USD; overdue debts: ${owed.overdueCount}.`,
     'By period (income / spending / closing balance):',
     ...r.buckets.map((b) => `- ${b.key}: ${n(b.income)} / ${n(b.spending)} / ${n(b.closing)}`),

@@ -23,7 +23,7 @@ const incomes = [
   row('2026-03-10', 20, { walletId: 'b', currency: 'USD', transferId: 'x1' }),
   row('2026-04-01', 50, { debtId: 'd', debtRole: 'repayment' }),
   row('2026-05-01', 9999, { walletId: 'hidden' }),
-  row('2026-05-02', 1000, { isOpening: true }),
+  row('2025-01-01', 1000, { isOpening: true }),
 ];
 const expenses = [
   row('2026-01-15', 200, { categoryId: 'fruit' }),
@@ -40,10 +40,12 @@ const base = { wallets, incomes, expenses, categories, rate: 5, today: '2027-01-
 const r = buildFinanceReport({ ...base, from: '2026-01-01', to: '2026-12-31' });
 
 for (const t of [...r.byCurrency, r.merged])
-  assert.ok(Math.abs(t.opening + t.income - t.spending + t.debtIn - t.debtOut + t.other - t.closing) < 0.011, 'does not reconcile');
+  assert.ok(Math.abs(t.opening + t.income - t.spending + t.outside + t.starting + t.unlinked + t.debtIn - t.debtOut + t.other - t.closing) < 0.011, 'does not reconcile');
 const lyd = r.byCurrency.find((t) => t.currency === 'LYD')!;
-assert.deepStrictEqual([lyd.opening, lyd.income, lyd.spending, lyd.debtIn, lyd.debtOut, lyd.other, lyd.closing], [1100, 500, 200, 50, 80, -100, 1270]);
-assert.strictEqual(r.merged.spending, 200 + 5 * 5, 'dollars convert at the rate');
+assert.deepStrictEqual([lyd.opening, lyd.income, lyd.spending, lyd.outside, lyd.debtIn, lyd.debtOut, lyd.other, lyd.closing], [1100, 500, 240, 40, 50, 80, -100, 1270]);
+assert.strictEqual(r.merged.spending, 240 + 5 * 5, 'dollars convert at the rate, and gold counts as spending');
+assert.deepStrictEqual(r.outsideExpenses.map((e) => e.externalSource), ['Gold']);
+assert.strictEqual(r.buckets[5].outside, 40);
 assert.strictEqual(r.merged.closing, 1270 + 15 * 5, 'hidden and opted-out wallets stay out of the total');
 assert.strictEqual(r.excludedWallets, 2);
 for (const x of r.wallets) assert.strictEqual(x.opening + x.moneyIn - x.moneyOut, x.closing, `${x.wallet.id} does not reconcile`);
@@ -53,7 +55,7 @@ assert.strictEqual(r.buckets.length, 12);
 assert.strictEqual(r.buckets.reduce((s, b) => s + b.income, 0), r.merged.income);
 assert.strictEqual(r.buckets.reduce((s, b) => s + b.spending, 0), r.merged.spending);
 assert.strictEqual(r.buckets.at(-1)!.closing, r.merged.closing, 'the last month ends on the closing balance');
-assert.deepStrictEqual(r.categories.map((c) => [c.id, c.amount]), [['food', 200], ['fun', 25]], 'a subcategory counts under its parent');
+assert.deepStrictEqual(r.categories.map((c) => [c.id, c.amount]), [['food', 240], ['fun', 25]], 'a subcategory counts under its parent');
 
 // The year being printed on its own last day, and a year with nothing in it.
 assert.strictEqual(buildFinanceReport({ ...base, today: '2026-12-31', from: '2026-01-01', to: '2026-12-31' }).to, '2026-12-31');
@@ -65,5 +67,57 @@ assert.strictEqual(buildFinanceReport({ ...base, incomes: [row('2026-02-01', 7, 
 // The dashboard chart must cross a new year: it used to stop at 2026.
 assert.deepStrictEqual(lastMonths('2027-01-01', 5), ['2026-09', '2026-10', '2026-11', '2026-12', '2027-01']);
 assert.deepStrictEqual(monthsBetween('2026-11-20', '2027-01-01'), ['2026-11', '2026-12', '2027-01']);
+
+// A new card each month, opened with the salary: the salary is income in its own
+// month, and the card holds nothing before it exists.
+{
+  const made = (id: string, amount: number, on: string, extra: object = {}) => w(id, amount, { createdAt: new Date(`${on}T12:00:00Z`), ...extra });
+  const p = buildFinanceReport({
+    wallets: [made('may', 2500, '2026-05-01'), made('jun', 3000, '2026-06-10'), made('usd', 50, '2026-06-11', { currency: 'USD' }), made('cash', 400, '2026-07-20'), made('next', 9000, '2027-01-01')],
+    incomes: [
+      row('2026-05-01', 2500, { walletId: 'may', isOpening: true, categoryId: 'pay' }),
+      row('2026-06-10', 3000, { walletId: 'jun', isOpening: true, categoryId: 'pay' }),
+      // Entered in the wrong currency: the wallet says dollars.
+      row('2026-06-11', 50, { walletId: 'usd', isOpening: true, categoryId: 'gift' }),
+      row('2027-01-01', 9000, { walletId: 'next', isOpening: true, categoryId: 'pay' }),
+      row('2026-02-01', 100, { walletId: '', isHistorical: true, categoryId: 'pay' }),
+    ],
+    expenses: [
+      row('2026-05-20', 500, { walletId: 'may' }),
+      row('2026-07-02', 150, { walletId: 'cash' }),
+      row('2026-02-03', 700, { walletId: '', isHistorical: true }),
+      row('2026-06-17', 14000, { walletId: '', externalSource: 'Gold', categoryId: 'wedding' }),
+      row('2026-06-17', 1000, { walletId: 'jun', categoryId: 'wedding' }),
+    ],
+    categories: [{ id: 'pay' }, { id: 'gift' }, { id: 'wedding' }, { id: 'food' }], rate: 10, today: '2027-01-02', from: '2026-01-01', to: '2026-12-31',
+  });
+  const t = p.merged;
+  assert.deepStrictEqual(
+    [t.opening, t.income, t.spending, t.outside, t.starting, t.unlinked, t.other, t.closing],
+    [0, 2500 + 3000 + 500 + 100, 500 + 150 + 700 + 15000, 14000, 400, 600, 0, 4750],
+  );
+  assert.deepStrictEqual(p.incomeCategories.map((c) => c.amount), [5600, 500]);
+  assert.strictEqual(p.categories[0].amount, 15000, 'gold and wallet money add up in one category');
+  assert.deepStrictEqual(p.buckets.slice(0, 7).map((b) => b.closing), [0, 0, 0, 0, 2000, 4500, 4750]);
+  assert.strictEqual(p.wallets.find((x) => x.wallet.id === 'may')!.opening, 0);
+  // The year after: those wallets now start with what was left in them.
+  const y = buildFinanceReport({ wallets: [made('may', 2500, '2026-05-01')], incomes: [row('2026-05-01', 2500, { walletId: 'may', isOpening: true })], expenses: [row('2027-01-02', 5, { walletId: 'may' })], categories: [], rate: 10, today: '2027-01-02', from: '2027-01-01', to: '2027-12-31' });
+  assert.deepStrictEqual([y.merged.opening, y.merged.income, y.merged.closing], [2500, 0, 2495]);
+}
+
+// Duplicate opening rows cannot inflate earnings. Hiding imports changes
+// reported income but leaves the money in the wallet.
+{
+  const inputs = {
+    ...base, wallets: [w('a', 50, { currency: 'USD' })],
+    incomes: [row('2026-01-02', 55, { isOpening: true, isHistorical: true }), row('2026-01-03', 50, { isOpening: true })],
+    expenses: [row('2026-02-01', 25, { isRefunded: true, externalSource: 'Gold', walletId: '' })],
+    from: '2026-01-01', to: '2026-12-31',
+  };
+  const full = buildFinanceReport(inputs).merged;
+  const filtered = buildFinanceReport({ ...inputs, skipHistorical: true }).merged;
+  assert.deepStrictEqual([full.income, full.spending, full.closing], [250, 0, 250]);
+  assert.deepStrictEqual([filtered.income, filtered.starting, filtered.closing], [0, 250, 250]);
+}
 
 console.log('financeReport.check: ok');

@@ -6,10 +6,17 @@
  * Excel export. One calculation feeds all three so they can never disagree.
  *
  * It covers the wallets that count in the dashboard total, and it reconciles:
- *   opening + income - spending + debtIn - debtOut + other = closing
- * `other` is whatever moved the balance without being any of those: transfers
- * with a wallet left out of the total, exchange differences, rows whose wallet
- * was deleted. It is printed rather than hidden.
+ *   opening + income - spending + outside + starting + unlinked + debtIn - debtOut
+ *     + other = closing
+ * `spending` is everything that was bought, including what was paid from outside
+ * the app (gold, say). No wallet paid for that part, so `outside` adds it back.
+ * A wallet opened during the period holds nothing before that day. What it opened
+ * with is income when it has an opening entry (a salary put on a new card each
+ * month), and `starting` when it has none, because nothing says where that money
+ * came from. `unlinked` undoes the income and spending rows that belong to no
+ * wallet, such as imported history: they happened, but moved no balance here.
+ * `other` is whatever is left: transfers with a wallet left out of the total and
+ * exchange differences. It is printed rather than hidden.
  */
 
 import type { Expense, Income, Wallet } from '../types.ts';
@@ -29,6 +36,12 @@ export interface Totals {
   opening: number;
   income: number;
   spending: number;
+  /** The part of `spending` paid from outside the wallets. */
+  outside: number;
+  /** Money wallets opened with during the period, with no entry saying its source. */
+  starting: number;
+  /** Spending minus income on rows that belong to no wallet. */
+  unlinked: number;
   debtIn: number;
   debtOut: number;
   other: number;
@@ -40,6 +53,8 @@ export interface Bucket {
   key: string;
   income: number;
   spending: number;
+  /** The part of `spending` paid from outside the wallets. */
+  outside: number;
   net: number;
   /** Balance of every counted wallet at the end of the bucket. */
   closing: number;
@@ -78,7 +93,10 @@ export interface FinanceReport {
   incomeCategories: CategoryTotal[];
   wallets: WalletRow[];
   topExpenses: Expense[];
+  /** Every cost paid from outside the wallets, oldest first. */
+  outsideExpenses: Expense[];
   excludedWallets: number;
+  negativeBalances: { period: string; wallet: Wallet; currency: Currency; balance: number }[];
 }
 
 export interface ReportInput {
@@ -120,13 +138,52 @@ export function lastMonths(today: string, n: number): string[] {
   return monthsBetween(`${Math.floor(start / 12)}-${String((start % 12) + 1).padStart(2, '0')}`, today);
 }
 
+/** Normalize report rows without changing the ledger or wallet balances. */
+export function reportRows(input: Pick<ReportInput, 'wallets' | 'incomes' | 'expenses' | 'skipHistorical'>) {
+  const wallets = new Map(input.wallets.map(w => [w.id, w]));
+  const visible = (r: Income | Expense) => {
+    const wallet = r.walletId && wallets.get(r.walletId);
+    return (!wallet || countsInTotal(wallet)) && !(input.skipHistorical && r.isHistorical);
+  };
+  const openingEntry = new Map<string, Income>();
+  for (const i of input.incomes) {
+    if (!i.isOpening || !i.walletId) continue;
+    const seen = openingEntry.get(i.walletId);
+    if (!seen || i.date < seen.date) openingEntry.set(i.walletId, i);
+  }
+  // An opening entry describes the initial balance, even if edited separately.
+  const incomes = input.incomes.filter(visible).flatMap(i => {
+    if (!i.isOpening) return [i];
+    const w = i.walletId && wallets.get(i.walletId);
+    if (!w || !w.initialBalance || openingEntry.get(w.id) !== i) return [];
+    return [{ ...i, amount: w.initialBalance, currency: w.currency }];
+  });
+  return { incomes, expenses: input.expenses.filter(visible), openingEntry };
+}
+
+export const isReportSpending = (e: Expense) =>
+  isSpending(e) || (!!e.externalSource && !e.isRefunded && !e.transferId && !e.debtRole && e.expenseKind !== 'cash_withdrawal');
+
 export function buildFinanceReport(input: ReportInput): FinanceReport {
   const { rate, today } = input;
   const wallets = input.wallets.filter(countsInTotal);
   const excluded = new Set(input.wallets.filter((w) => !countsInTotal(w)).map((w) => w.id));
-  const kept = (r: { walletId?: string }) => !r.walletId || !excluded.has(r.walletId);
-  const incomes = input.incomes.filter(kept);
-  const expenses = input.expenses.filter(kept);
+  // Balances include historical activity even when the user hides those flows.
+  const { incomes, expenses, openingEntry } = reportRows({ ...input, skipHistorical: false });
+  const openedOn = new Map<string, string>();
+  for (const wallet of wallets) {
+    const c = wallet.createdAt;
+    const created = `${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, '0')}-${String(c.getDate()).padStart(2, '0')}`;
+    const entry = openingEntry.get(wallet.id);
+    openedOn.set(wallet.id, entry ? day(entry.date) : created);
+  }
+  // A restored wallet may have transactions older than its creation timestamp.
+  for (const row of [...incomes, ...expenses]) {
+    if (!row.walletId || openingEntry.has(row.walletId)) continue;
+    const created = openedOn.get(row.walletId);
+    if (created && day(row.date) < created) openedOn.set(row.walletId, day(row.date));
+  }
+  const known = new Set(wallets.map((w) => w.id));
 
   const dates = [...incomes, ...expenses].map((r) => day(r.date)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
   const from = input.from || dates[0] || today;
@@ -137,8 +194,23 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
 
   const inPeriod = (r: { date: string }) => day(r.date) >= from && day(r.date) <= to;
   const flows = (r: { isHistorical?: boolean; date: string }) => inPeriod(r) && !(input.skipHistorical && r.isHistorical);
-  const earned = incomes.filter((i) => flows(i) && isEarning(i));
-  const spent = expenses.filter((e) => flows(e) && isSpending(e));
+  // The wallet, not its entry, says how much it opened with and in which currency:
+  // the balance is built on the wallet, and the two can be edited apart.
+  const opened = wallets.filter((w) => w.initialBalance && openedOn.get(w.id)! >= from && openedOn.get(w.id)! <= to);
+  const openingIncome = incomes.filter(i => i.isOpening && flows(i) && !i.transferId && !i.debtRole);
+  const starting = opened
+    .filter((w) => {
+      const entry = openingEntry.get(w.id);
+      return !entry || !flows(entry) || entry.transferId || entry.debtRole;
+    })
+    .map((w) => ({ amount: w.initialBalance, currency: w.currency }));
+  const earned = [...incomes.filter((i) => flows(i) && isEarning(i)), ...openingIncome];
+  const isOutside = (e: Expense) => !!e.externalSource && !e.isRefunded;
+  const spent = expenses.filter((e) => flows(e) && isReportSpending(e));
+  const outside = spent.filter(isOutside);
+  const loose = (r: { walletId?: string }) => !r.walletId || !known.has(r.walletId);
+  const looseIn = earned.filter(loose);
+  const looseOut = spent.filter((e) => loose(e) && !isOutside(e));
   const debtIn = incomes.filter((i) => inPeriod(i) && i.debtRole && !i.transferId && !i.isOpening);
   const debtOut = expenses.filter((e) => inPeriod(e) && e.debtRole && !e.transferId && !e.isRefunded);
 
@@ -151,16 +223,19 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
     const ok = (r: { date: string }) => (inclusive ? day(r.date) <= limit : day(r.date) < limit);
     return { i: incomes.filter(ok), e: expenses.filter(ok) };
   };
+  const totalAt = (w: Wallet, at: { i: Income[]; e: Expense[] }, c: Currency, open: boolean) =>
+    walletBalance(w, at.i, at.e, c).total - (!open && c === w.currency ? w.initialBalance : 0);
   const start = before(from, false);
   const end = before(to, true);
 
   const walletRows = wallets.flatMap((wallet) =>
     walletCurrencies(wallet, incomes, expenses).map((currency) => {
-      const opening = walletBalance(wallet, start.i, start.e, currency).total;
-      const closing = walletBalance(wallet, end.i, end.e, currency).total;
+      const opening = totalAt(wallet, start, currency, openedOn.get(wallet.id)! < from);
+      const closing = totalAt(wallet, end, currency, openedOn.get(wallet.id)! <= to);
       const mine = (r: { walletId?: string; currency: string; date: string }) =>
         r.walletId === wallet.id && r.currency === currency && inPeriod(r);
-      const moneyIn = incomes.filter((i) => mine(i) && !i.isOpening).reduce((s, i) => s + i.amount, 0);
+      const moneyIn = incomes.filter((i) => mine(i) && !i.isOpening).reduce((s, i) => s + i.amount, 0)
+        + (opened.includes(wallet) && currency === wallet.currency ? wallet.initialBalance : 0);
       const moneyOut = expenses
         .filter((e) => mine(e) && !e.isRefunded && e.expenseKind !== 'cash_withdrawal')
         .reduce((s, e) => s + e.amount, 0);
@@ -171,7 +246,7 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
   for (const r of walletRows) r.share = held > 0 ? Math.max(0, lyd(r.closing, r.currency)) / held : 0;
 
   const reconcile = (t: Omit<Totals, 'other'>): Totals => {
-    const other = t.closing - t.opening - (t.income - t.spending + t.debtIn - t.debtOut);
+    const other = t.closing - t.opening - (t.income - t.spending + t.outside + t.starting + t.unlinked + t.debtIn - t.debtOut);
     const all = { ...t, other };
     return Object.fromEntries(Object.entries(all).map(([k, v]) => [k, roundMoney(v)])) as unknown as Totals;
   };
@@ -182,16 +257,22 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
       opening: balances(currency, 'opening'),
       income: sum(earned, currency),
       spending: sum(spent, currency),
+      outside: sum(outside, currency),
+      starting: sum(starting, currency),
+      unlinked: sum(looseOut, currency) - sum(looseIn, currency),
       debtIn: sum(debtIn, currency),
       debtOut: sum(debtOut, currency),
       closing: balances(currency, 'closing'),
     }),
-  })).filter((t) => t.opening || t.income || t.spending || t.debtIn || t.debtOut || t.closing);
+  })).filter((t) => t.opening || t.income || t.spending || t.starting || t.other || t.debtIn || t.debtOut || t.closing);
   const both = (k: 'opening' | 'closing') => CURRENCIES.reduce((s, c) => s + lyd(balances(c, k), c), 0);
   const merged = reconcile({
     opening: both('opening'),
     income: sumLyd(earned),
     spending: sumLyd(spent),
+    outside: sumLyd(outside),
+    starting: sumLyd(starting),
+    unlinked: sumLyd(looseOut) - sumLyd(looseIn),
     debtIn: sumLyd(debtIn),
     debtOut: sumLyd(debtOut),
     closing: both('closing'),
@@ -199,6 +280,7 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
 
   const months = monthsBetween(from, to);
   const keys = months.length <= MAX_MONTHS ? months : [...new Set(months.map((m) => m.slice(0, 4)))];
+  const negativeBalances: FinanceReport['negativeBalances'] = [];
   const buckets = keys.map((key) => {
     const hit = (r: { date: string }) => r.date.startsWith(key);
     const income = sumLyd(earned.filter(hit));
@@ -206,11 +288,17 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
     // '~' sorts after every digit and dash, so this is "up to the end of key".
     const lastDay = `${key}~` < to ? `${key}~` : to;
     const at = before(lastDay, true);
-    const closing = wallets.reduce(
-      (s, w) => s + CURRENCIES.reduce((n, c) => n + lyd(walletBalance(w, at.i, at.e, c).total, c), 0),
-      0,
-    );
-    return { key, income: roundMoney(income), spending: roundMoney(spending), net: roundMoney(income - spending), closing: roundMoney(closing) };
+    let closing = 0;
+    for (const wallet of wallets) {
+      for (const currency of CURRENCIES) {
+        const balance = totalAt(wallet, at, currency, openedOn.get(wallet.id)! <= lastDay);
+        closing += lyd(balance, currency);
+        if (roundMoney(balance) < 0) {
+          negativeBalances.push({ period: key, wallet, currency, balance: roundMoney(balance) });
+        }
+      }
+    }
+    return { key, income: roundMoney(income), spending: roundMoney(spending), outside: roundMoney(sumLyd(outside.filter(hit))), net: roundMoney(income - spending), closing: roundMoney(closing) };
   });
 
   const parentOf = new Map(input.categories.map((c) => [c.id, c.parentId || c.id]));
@@ -240,6 +328,8 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
     incomeCategories: group(earned),
     wallets: walletRows,
     topExpenses: [...spent].sort((a, b) => lyd(b.amount, b.currency) - lyd(a.amount, a.currency)).slice(0, 10),
+    outsideExpenses: [...outside].sort((a, b) => a.date.localeCompare(b.date)),
     excludedWallets: excluded.size,
+    negativeBalances,
   };
 }

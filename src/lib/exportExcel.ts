@@ -46,15 +46,23 @@ export function buildSheets({ incomes, expenses, wallets, categories, report, ar
   const walletName = (id?: string) => wallets.find((w) => w.id === id)?.name ?? '';
   const debt = L('دين', 'Debt');
   const kind = (r: Income | Expense, income: boolean) => {
-    if (income) return (r as Income).isOpening ? L('رصيد افتتاحي', 'Opening balance') : r.transferId ? L('تحويل وارد', 'Transfer in') : r.debtRole ? debt : L('دخل', 'Income');
+    if (income) return (r as Income).isOpening ? L('دخل (رصيد بداية محفظة)', 'Income (wallet starting money)') : r.transferId ? L('تحويل وارد', 'Transfer in') : r.debtRole ? debt : L('دخل', 'Income');
     const e = r as Expense;
     if (e.isRefunded) return L('مسترجع', 'Refunded');
     if (e.transferId) return L('تحويل صادر', 'Transfer out');
     if (e.debtRole) return debt;
-    if (e.externalSource) return L(`خارجي (${e.externalSource}) — غير محتسب`, `Outside (${e.externalSource}) — not counted`);
+    if (e.externalSource) return L(`مصروف من خارج المحافظ (${e.externalSource})`, `Expense paid outside wallets (${e.externalSource})`);
     return isSpending(e) ? L('مصروف', 'Expense') : L('سحب نقدي', 'Cash withdrawal');
   };
 
+  // Old imports lack transfer IDs. Labels can also describe genuine payments,
+  // so flag them for review without silently reclassifying them.
+  const review = (r: Income | Expense) => {
+    if (!r.isHistorical || r.transferId || r.debtRole) return '';
+    const label = category(r.categoryId, r.categoryName).trim();
+    return /^(من البطاقة إلى كاش|سحب رصيد|تحويل رصيد|إضافة رصيد|transfer|cash withdrawal|card to cash)$/i.test(label)
+      ? L('راجع الحركة المستوردة', 'Review imported movement') : '';
+  };
   const all = [
     ...incomes.map((r) => ({ r: r as Income | Expense, income: true })),
     ...expenses.map((r) => ({ r: r as Income | Expense, income: false })),
@@ -64,7 +72,7 @@ export function buildSheets({ incomes, expenses, wallets, categories, report, ar
     {
       name: L('المعاملات', 'Transactions'),
       rows: [
-        [L('التاريخ', 'Date'), L('النوع', 'Type'), L('العنوان', 'Title'), L('وارد', 'In'), L('صادر', 'Out'), L('العملة', 'Currency'), L('المحفظة', 'Wallet'), L('التصنيف', 'Category'), L('الملاحظات', 'Notes')].map(text),
+        [L('التاريخ', 'Date'), L('النوع', 'Type'), L('العنوان', 'Title'), L('وارد', 'In'), L('صادر', 'Out'), L('العملة', 'Currency'), L('المحفظة', 'Wallet'), L('التصنيف', 'Category'), L('الملاحظات', 'Notes'), L('مراجعة', 'Review')].map(text),
         ...all.map(({ r, income }) => [
           excelDate(r.date),
           text(kind(r, income)),
@@ -75,14 +83,15 @@ export function buildSheets({ incomes, expenses, wallets, categories, report, ar
           text(walletName(r.walletId)),
           text(category(r.categoryId, r.categoryName)),
           text(r.notes || ''),
+          text(review(r)),
         ]),
       ],
     },
     {
       name: L('حسب الفترة', 'By period'),
       rows: [
-        [L('الفترة', 'Period'), L('الدخل (LYD)', 'Income (LYD)'), L('المصروف (LYD)', 'Spending (LYD)'), L('الصافي (LYD)', 'Net (LYD)'), L('الرصيد (LYD)', 'Balance (LYD)')].map(text),
-        ...report.buckets.map((b) => [text(b.key), money(b.income), money(b.spending), money(b.net), money(b.closing)]),
+        [L('الفترة', 'Period'), L('الدخل (LYD)', 'Income (LYD)'), L('المصروف (LYD)', 'Spending (LYD)'), L('منه من خارج المحافظ (LYD)', 'Of it paid outside wallets (LYD)'), L('الصافي (LYD)', 'Net (LYD)'), L('الرصيد (LYD)', 'Balance (LYD)')].map(text),
+        ...report.buckets.map((b) => [text(b.key), money(b.income), money(b.spending), money(b.outside), money(b.net), money(b.closing)]),
       ],
     },
     {
@@ -101,6 +110,29 @@ export function buildSheets({ incomes, expenses, wallets, categories, report, ar
         ...report.wallets.map((w) => [text(w.wallet.name), text(w.currency), money(w.opening), money(w.moneyIn), money(w.moneyOut), money(w.closing)]),
       ],
     },
+    {
+      name: L('تسوية الرصيد', 'Reconciliation'),
+      rows: [
+        [L('البند', 'Item'), L('المبلغ بالدينار', 'Amount (LYD)')].map(text),
+        [text(L('الرصيد الافتتاحي', 'Opening balance')), money(report.merged.opening)],
+        [text(L('الدخل', 'Income')), money(report.merged.income)],
+        [text(L('المصروف', 'Spending')), money(-report.merged.spending)],
+        [text(L('منه مدفوع من خارج المحافظ', 'Paid outside wallets')), money(report.merged.outside)],
+        [text(L('أرصدة بداية غير محسوبة ضمن الدخل', 'Starting balances excluded from income')), money(report.merged.starting)],
+        [text(L('تسوية العمليات غير المرتبطة بمحفظة', 'Adjustment for entries without a wallet')), money(report.merged.unlinked)],
+        [text(L('وارد من الديون', 'Received through debts')), money(report.merged.debtIn)],
+        [text(L('صادر للديون', 'Paid through debts')), money(-report.merged.debtOut)],
+        [text(L('تحويلات وفروق أخرى', 'Transfers and other differences')), money(report.merged.other)],
+        [text(L('الرصيد الختامي', 'Closing balance')), money(report.merged.closing)],
+      ],
+    },
+    ...(report.negativeBalances.length ? [{
+      name: L('أرصدة سالبة', 'Negative balances'),
+      rows: [
+        [L('الفترة', 'Period'), L('المحفظة', 'Wallet'), L('العملة', 'Currency'), L('الرصيد الختامي', 'Closing balance')].map(text),
+        ...report.negativeBalances.map(r => [text(r.period), text(r.wallet.name), text(r.currency), money(r.balance)]),
+      ],
+    }] : []),
   ];
 }
 

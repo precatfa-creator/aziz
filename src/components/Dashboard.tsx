@@ -34,8 +34,8 @@ import {
   Pie, 
   Cell 
 } from 'recharts';
-import { countsInTotal, isSpending, walletTotals } from '../lib/walletBalance';
-import { lastMonths } from '../lib/financeReport';
+import { countsInTotal, walletTotals } from '../lib/walletBalance';
+import { lastMonths, isReportSpending, reportRows } from '../lib/financeReport';
 import { setAmountsVisible, useAmountsVisible } from '../lib/amountPrivacy';
 import { debtSummary, localDateString } from '../lib/debtTotals';
 
@@ -58,21 +58,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
     addExpense,
     wallets,
     debts,
+    hideHistoricalData,
     setSelectedCompartmentFilter
   } = useApp();
 
-  const incomes = allIncomes.filter(i => !i.isHistorical);
-  const expenses = allExpenses.filter(e => !e.isHistorical);
-  // Balances need every row; the income-vs-expense stats need only the rows that
-  // are really money. A cash withdrawal changes the form of money, and a
-  // transfer or exchange changes which wallet or currency holds it — neither
-  // earns or spends anything, so both are excluded from the stats and from
-  // neither balance.
-  const spending = expenses.filter(isSpending);
-  // Deliberately `!transferId` rather than the stricter `isEarning`: opening
-  // balances have always counted toward the income stat here, and dropping them
-  // would restate every past month. That is a separate call to make — this
-  // change only removes the movements, which never belonged in the number.
+  const { incomes, expenses } = reportRows({
+    wallets, incomes: allIncomes, expenses: allExpenses, skipHistorical: hideHistoricalData,
+  });
+  const spending = expenses.filter(isReportSpending);
   const earnings = incomes.filter((i) => !i.transferId && !i.debtRole);
   const amountsVisible = useAmountsVisible();
 
