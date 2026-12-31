@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef } from "react";
+import { ImportAction } from "./ImportedHistory";
 import { WalletTransferDialog, transferRoute } from "./WalletTransferForm";
 import type { WalletTransferPair } from "../context/AppContext";
 import { useApp } from "../context/AppContext";
@@ -1181,7 +1182,7 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
     // Transfer legs ride in the list as expenses so every badge and action keeps
     // working, but the whole point of the feature is that they are not spending
     // — so "Expenses" must not show them, and they get a pill of their own.
-    const isTransfer = !!(tx as any).transferPair;
+    const isTransfer = tx.isInternalImport || !!(tx as any).transferPair;
     const matchType =
       typeFilter === "all"
         ? true
@@ -3070,8 +3071,8 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
               <FileSpreadsheet className={`w-3.5 h-3.5 flex-shrink-0 ${hideHistoricalData ? 'text-amber-500' : 'text-slate-450'}`} />
               <span className="whitespace-nowrap">
                 {hideHistoricalData 
-                  ? (language === "ar" ? "إظهار البيانات القديمة" : "Show Historical") 
-                  : (language === "ar" ? "إخفاء البيانات القديمة" : "Hide Historical")
+                  ? (language === "ar" ? "إظهار المعاملات المستوردة" : "Show imported transactions")
+                  : (language === "ar" ? "إخفاء المعاملات المستوردة" : "Hide imported transactions")
                 }
               </span>
             </button>
@@ -3182,6 +3183,8 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                               </span>
                             )}
 
+                            {tx.isHistorical && <ImportAction row={tx} />}
+
                             {/* Transaction Type label */}
                             <span
                               className={`text-[9px] font-black px-1.5 py-0.5 rounded-md uppercase ${
@@ -3192,7 +3195,8 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                                     : "bg-brand-slate text-white dark:bg-white/10 dark:text-white"
                               }`}
                             >
-                              {(tx as any).transferPair
+                              {tx.isInternalImport ? (language === "ar" ? "تحويل داخلي" : "Internal transfer")
+                                : (tx as any).transferPair
                                 ? (tx as any).transferPair.currency === tx.currency
                                   ? language === "ar" ? "تحويل" : "Transfer"
                                   : language === "ar" ? "صرافة" : "Exchange"

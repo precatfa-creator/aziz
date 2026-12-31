@@ -99,6 +99,7 @@ function mapIncome(row: any): Income {
     priority: row.priority || "medium",
     imageUrl: row.image_url || "",
     isHistorical: !!row.is_historical,
+    isInternalImport: !!row.is_internal_import,
     categoryName: row.category_name || "",
     isOpening: !!row.is_opening,
     transferId: row.transfer_id || undefined,
@@ -135,6 +136,7 @@ function mapExpense(row: any): Expense {
     priority: row.priority || "medium",
     imageUrl: row.image_url || "",
     isHistorical: !!row.is_historical,
+    isInternalImport: !!row.is_internal_import,
     categoryName: row.category_name || "",
     expenseKind: row.expense_kind || undefined,
     transferId: row.transfer_id || undefined,
@@ -681,6 +683,7 @@ interface AppContextProps {
     isArchived: boolean,
     parentId?: string | null,
   ) => Promise<void>;
+  setInternalImport: (type: 'income' | 'expense', id: string, value: boolean) => Promise<void>;
   hideHistoricalData: boolean;
   setHideHistoricalData: (val: boolean) => void;
 
@@ -779,6 +782,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const setHideHistoricalData = (val: boolean) => {
     setHideHistoricalDataState(val);
     localStorage.setItem("aziz_hide_historical", val ? "true" : "false");
+  };
+
+  const setInternalImport = async (type: 'income' | 'expense', id: string, value: boolean) => {
+    if (!user) throw new Error("Unauthorized");
+    const table = type === "income" ? "incomes" : "expenses";
+    const { data, error } = await supabase.from(table)
+      .update({ is_internal_import: value })
+      .eq("id", id).eq("user_id", user.id).eq("is_historical", true)
+      .is("transfer_id", null).is("debt_id", null).select().single();
+    if (error) throw error;
+    if (type === "income") setIncomes(rows => rows.map(r => r.id === id ? mapIncome(data) : r));
+    else setExpenses(rows => rows.map(r => r.id === id ? mapExpense(data) : r));
   };
 
   // Fetch every table for initial hydration and realtime reconnect recovery.
@@ -3129,6 +3144,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         updateCategory,
         hideHistoricalData,
         setHideHistoricalData,
+        setInternalImport,
 
         // Trash Operations
         restoreTrashItem,

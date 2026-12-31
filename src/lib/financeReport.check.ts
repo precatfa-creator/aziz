@@ -118,9 +118,9 @@ assert.deepStrictEqual(monthsBetween('2026-11-20', '2027-01-01'), ['2026-11', '2
   const t = p.merged;
   assert.deepStrictEqual(
     [t.opening, t.income, t.spending, t.outside, t.starting, t.unlinked, t.other, t.closing],
-    [0, 2500 + 3000 + 500 + 100, 500 + 150 + 700 + 15000, 14000, 400, 600, 0, 4750],
+    [0, 2500 + 3000 + 500 + 100 + 400, 500 + 150 + 700 + 15000, 14000, 0, 600, 0, 4750],
   );
-  assert.deepStrictEqual(p.incomeCategories.map((c) => c.amount), [5600, 500]);
+  assert.deepStrictEqual(p.incomeCategories.map((c) => c.amount), [5600, 500, 400]);
   assert.strictEqual(p.categories[0].amount, 15000, 'gold and wallet money add up in one category');
   assert.deepStrictEqual(p.buckets.slice(0, 7).map((b) => b.closing), [0, 0, 0, 0, 2000, 4500, 4750]);
   assert.strictEqual(p.wallets.find((x) => x.wallet.id === 'may')!.opening, 0);
@@ -142,6 +142,29 @@ assert.deepStrictEqual(monthsBetween('2026-11-20', '2027-01-01'), ['2026-11', '2
   const filtered = buildFinanceReport({ ...inputs, skipHistorical: true }).merged;
   assert.deepStrictEqual([full.income, full.spending, full.closing], [250, 0, 250]);
   assert.deepStrictEqual([filtered.income, filtered.starting, filtered.closing], [0, 250, 250]);
+}
+
+
+// Report-only openings, including restored wallets, are not imported transactions.
+{
+  const cash = w('a', 100, {createdAt:new Date('2026-03-01T12:00:00Z')});
+  const imported = { isHistorical: true, walletId: '' };
+  const input = {
+    ...base, from:'2026-01-01', to:'2026-12-31', wallets:[cash],
+    incomes: [row('2026-01-02', 40, imported), row('2026-01-04', 10, {...imported, isInternalImport:true})],
+    expenses: [row('2026-01-02', 50, imported), row('2026-01-04', 10, {...imported, isInternalImport:true}), row('2026-02-01', 20)],
+  };
+  const full = buildFinanceReport(input);
+  const hidden = buildFinanceReport({...input, skipHistorical:true});
+  assert.deepStrictEqual([full.merged.income,full.merged.spending,full.merged.closing,full.merged.other], [140,70,80,0]);
+  assert.deepStrictEqual([hidden.merged.income,hidden.merged.spending,hidden.merged.closing,hidden.merged.other], [100,20,80,0]);
+  assert.equal(full.buckets[1].income,100);
+  assert.equal(hidden.topExpenses.length,1);
+  assert.equal(reportRows(input).incomes.length,3);
+  assert.equal(input.incomes.length,2);
+  assert.equal(buildFinanceReport({...input,from:'2027-01-01',to:'2027-12-31'}).merged.income,0);
+  const marked = buildFinanceReport({...input, expenses:input.expenses.map(e => e.isHistorical ? {...e,isInternalImport:true} : e)});
+  assert.deepStrictEqual([marked.merged.income,marked.merged.spending,marked.merged.closing], [140,20,80]);
 }
 
 console.log('financeReport.check: ok');

@@ -98,7 +98,7 @@ export const inCompartment = (
 export const isSpending = (e: Expense): boolean =>
   !e.isRefunded &&
   kindOf(e) !== 'cash_withdrawal' &&
-  !e.transferId &&
+  !e.transferId && !e.isInternalImport &&
   !e.debtRole &&
   !e.externalSource;
 
@@ -108,7 +108,7 @@ export const isSpending = (e: Expense): boolean =>
  * already owned a moment earlier under a different name. Borrowed money has to
  * go back, and a repaid loan was yours all along: neither is earned.
  */
-export const isEarning = (i: Income): boolean => !i.isOpening && !i.transferId && !i.debtRole;
+export const isEarning = (i: Income): boolean => !i.isOpening && !i.transferId && !i.isInternalImport && !i.debtRole;
 
 /** Whether a wallet is part of the total: a hidden one never is. */
 export const countsInTotal = (w: Wallet): boolean => !w.isHidden && w.countInTotal !== false;
@@ -132,7 +132,7 @@ export function walletBalance(
   let inCashIn = 0;
   for (const i of incomes) {
     if (!mine(i) || i.isOpening) continue;
-    if (i.transferId || i.debtRole) transferIn += i.amount;
+    if (i.transferId || i.isInternalImport || i.debtRole) transferIn += i.amount;
     else earned += i.amount;
     if (i.incomeKind === 'cash') inCashIn += i.amount;
   }
@@ -153,7 +153,7 @@ export function walletBalance(
     // just leaves as a movement rather than as spending, so it needs its own
     // accumulator. Folding it into `spend` would reduce the balance correctly
     // and inflate `actualSpending` while doing it.
-    const moved = !!e.transferId || !!e.debtRole;
+    const moved = !!e.transferId || !!e.isInternalImport || !!e.debtRole;
     if (kind === 'cash_withdrawal') drawn += e.amount;
     else if (kind === 'cash_spend') moved ? (outCash += e.amount) : (cashSpend += e.amount);
     else moved ? (outCard += e.amount) : (spend += e.amount);

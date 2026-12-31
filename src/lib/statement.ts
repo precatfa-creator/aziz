@@ -50,6 +50,7 @@ export interface Statement {
   opening: number;
   totalIn: number;
   totalOut: number;
+  hiddenNet: number;
   closing: number;
   rows: StatementRow[];
 }
@@ -70,6 +71,7 @@ export function buildStatements(
   expenses: Expense[],
   from: string,
   to: string,
+  hideHistorical = false,
 ): Statement[] {
   const isCard = wallet.isCard !== false;
   const mine = <T extends { walletId?: string }>(rows: T[]) => rows.filter((r) => r.walletId === wallet.id);
@@ -120,12 +122,19 @@ export function buildStatements(
       let totalIn = 0;
       let totalOut = 0;
       let n = 0;
-      const rows: StatementRow[] = moves.map(({ r, credit }) => {
-        balance += credit ? r.amount : -r.amount;
+      let hiddenNet = 0;
+      const rows: StatementRow[] = [];
+      for (const { r, credit } of moves) {
+        const change = credit ? r.amount : -r.amount;
+        balance += change;
+        if (hideHistorical && r.isHistorical) {
+          hiddenNet += change;
+          continue;
+        }
         if (credit) totalIn += r.amount;
         else totalOut += r.amount;
-        const isTransfer = !!r.transferId;
-        return {
+        const isTransfer = !!r.transferId || !!r.isInternalImport;
+        rows.push({
           id: r.id,
           date: r.date,
           title: r.title,
@@ -137,12 +146,12 @@ export function buildStatements(
           balance,
           isTransfer,
           ...(isTransfer ? {} : { n: ++n }),
-        };
-      });
+        });
+      }
 
       const closing = pick(atEnd, compartment);
       if (rows.length === 0 && opening === 0 && closing === 0) continue;
-      out.push({ wallet, currency, compartment, openingDate: from || walletOpened, opening, totalIn, totalOut, closing, rows });
+      out.push({ wallet, currency, compartment, openingDate: from || walletOpened, opening, totalIn, totalOut, hiddenNet, closing, rows });
     }
   }
   return out;

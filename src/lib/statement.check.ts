@@ -74,4 +74,11 @@ assert.strictEqual(all[0].openingDate, '2026-02-05', 'opening dated by the openi
 assert.strictEqual(buildStatements(card, [], [exp('2026-01-02', 1)], '', '')[0].openingDate.length, 16, 'opening dated by wallet creation, to the minute');
 assert.strictEqual(feb[0].openingDate, '2026-02-01');
 
+
+const maskedHistory = buildStatements(card, [inc('2026-01-02', 20, { isHistorical:true })],
+  [exp('2026-01-03', 5), exp('2026-01-04', 10, { isHistorical:true })], '', '', true)[0];
+assert.deepStrictEqual(maskedHistory.rows.map(r => r.amount), [5]);
+assert.equal(maskedHistory.hiddenNet, 10);
+assert.equal(maskedHistory.opening + maskedHistory.totalIn - maskedHistory.totalOut + maskedHistory.hiddenNet, maskedHistory.closing);
+
 console.log('statement.check.ts: all assertions passed');

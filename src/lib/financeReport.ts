@@ -11,9 +11,9 @@
  * `spending` is everything that was bought, including what was paid from outside
  * the app (gold, say). No wallet paid for that part, so `outside` adds it back.
  * A wallet opened during the period holds nothing before that day. What it opened
- * with is income when it has an opening entry (a salary put on a new card each
- * month), and `starting` when it has none, because nothing says where that money
- * came from. `unlinked` undoes the income and spending rows that belong to no
+ * with counts as income once, using a report-only opening row if a positive
+ * balance has no recorded entry. Negative or filtered openings remain separate.
+ * `unlinked` undoes the income and spending rows that belong to no
  * wallet, such as imported history: they happened, but moved no balance here.
  * `other` is whatever is left: transfers with a wallet left out of the total and
  * exchange differences. It is printed rather than hidden.
@@ -95,6 +95,7 @@ export interface FinanceReport {
   /** Every cost paid from outside the wallets, oldest first. */
   outsideExpenses: Expense[];
   excludedWallets: number;
+  includesHistory: boolean;
   negativeBalances: { period: string; wallet: Wallet; currency: Currency; balance: number }[];
 }
 
@@ -140,6 +141,15 @@ export function lastMonths(today: string, n: number): string[] {
 // Visibility only controls the dashboard. The separate opt-out applies everywhere.
 export const countsInReport = (wallet: Wallet) => wallet.countInTotal !== false;
 
+// Import labels are hints for review, never sufficient to change accounting.
+export const movementLabel = (name: string) => name.split(' / ').some(part =>
+  /^(من البطاقة إلى كاش|سحب رصيد|تحويل رصيد|إضافة رصيد|transfer|cash withdrawal|card to cash)$/i.test(part.trim()));
+
+export const OPENING_CATEGORY = 'أرصدة بداية المحافظ / Wallet opening balances';
+export const openingLabel = (ar: boolean) => OPENING_CATEGORY.split(' / ')[ar ? 0 : 1];
+
+export const isReportIncome = (i: Income) => !i.isInternalImport && !i.transferId && !i.debtRole;
+
 /** Normalize report rows without changing the ledger or wallet balances. */
 export function reportRows(
   input: Pick<ReportInput, 'wallets' | 'incomes' | 'expenses' | 'skipHistorical'>,
@@ -163,7 +173,34 @@ export function reportRows(
     if (!w || !w.initialBalance || openingEntry.get(w.id) !== i) return [];
     return [{ ...i, amount: w.initialBalance, currency: w.currency }];
   });
-  return { incomes, expenses: input.expenses.filter(visible), openingEntry };
+  const openedOn = new Map<string, string>();
+  for (const wallet of input.wallets) {
+    const c = wallet.createdAt;
+    const created = `${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, '0')}-${String(c.getDate()).padStart(2, '0')}`;
+    const entry = openingEntry.get(wallet.id);
+    openedOn.set(wallet.id, entry ? day(entry.date) : created);
+  }
+  // A restored wallet may have transactions older than its creation timestamp.
+  for (const row of [...input.incomes, ...input.expenses]) {
+    if (!row.walletId || openingEntry.has(row.walletId)) continue;
+    const created = openedOn.get(row.walletId);
+    if (created && day(row.date) < created) openedOn.set(row.walletId, day(row.date));
+  }
+
+  // Derived only in reports. Never save a ledger transaction or add funds to
+  // walletBalance, which already uses the wallet's initialBalance.
+  for (const w of input.wallets) {
+    if (!includeWallet(w) || openingEntry.has(w.id) || !(w.initialBalance > 0)) continue;
+    const row: Income = {
+      id: 'opening:' + w.id, walletId: w.id, userId: w.userId, amount: w.initialBalance,
+      currency: w.currency, date: openedOn.get(w.id)!, isOpening: true,
+      title: w.name, categoryId: OPENING_CATEGORY, categoryName: OPENING_CATEGORY,
+      createdAt: w.createdAt, updatedAt: w.updatedAt,
+    };
+    incomes.push(row);
+    openingEntry.set(w.id, row);
+  }
+  return { incomes, expenses: input.expenses.filter(visible), openingEntry, openedOn };
 }
 
 export const isReportSpending = (e: Expense) =>
@@ -173,23 +210,10 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
   const { rate, today } = input;
   const wallets = input.wallets.filter(countsInReport);
   // Balances include historical activity even when the user hides those flows.
-  const { incomes, expenses, openingEntry } = reportRows({ ...input, skipHistorical: false });
-  const openedOn = new Map<string, string>();
-  for (const wallet of wallets) {
-    const c = wallet.createdAt;
-    const created = `${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, '0')}-${String(c.getDate()).padStart(2, '0')}`;
-    const entry = openingEntry.get(wallet.id);
-    openedOn.set(wallet.id, entry ? day(entry.date) : created);
-  }
-  // A restored wallet may have transactions older than its creation timestamp.
-  for (const row of [...incomes, ...expenses]) {
-    if (!row.walletId || openingEntry.has(row.walletId)) continue;
-    const created = openedOn.get(row.walletId);
-    if (created && day(row.date) < created) openedOn.set(row.walletId, day(row.date));
-  }
+  const { incomes, expenses, openingEntry, openedOn } = reportRows({ ...input, skipHistorical: false });
   const known = new Set(wallets.map((w) => w.id));
 
-  const dates = [...incomes, ...expenses].map((r) => day(r.date)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  const dates = [...incomes, ...expenses].filter(r => !input.skipHistorical || !r.isHistorical).map((r) => day(r.date)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
   const from = input.from || dates[0] || today;
   // A year still running is reported up to today, or to its last recorded row.
   const lastRow = dates.filter((d) => !input.to || d <= input.to).at(-1) || '';
@@ -201,7 +225,7 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
   // The wallet, not its entry, says how much it opened with and in which currency:
   // the balance is built on the wallet, and the two can be edited apart.
   const opened = wallets.filter((w) => w.initialBalance && openedOn.get(w.id)! >= from && openedOn.get(w.id)! <= to);
-  const openingIncome = incomes.filter(i => i.isOpening && flows(i) && !i.transferId && !i.debtRole);
+  const openingIncome = incomes.filter(i => i.isOpening && flows(i) && isReportIncome(i));
   const starting = opened
     .filter((w) => {
       const entry = openingEntry.get(w.id);
@@ -215,8 +239,8 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
   const loose = (r: { walletId?: string }) => !r.walletId || !known.has(r.walletId);
   const looseIn = earned.filter(loose);
   const looseOut = spent.filter((e) => loose(e) && !isOutside(e));
-  const debtIn = incomes.filter((i) => inPeriod(i) && i.debtRole && !i.transferId && !i.isOpening);
-  const debtOut = expenses.filter((e) => inPeriod(e) && e.debtRole && !e.transferId && !e.isRefunded);
+  const debtIn = incomes.filter((i) => flows(i) && i.debtRole && !i.transferId && !i.isOpening);
+  const debtOut = expenses.filter((e) => flows(e) && e.debtRole && !e.transferId && !e.isRefunded);
 
   const lyd = (v: number, c: Currency) => convertAmount(v, c, 'LYD', rate);
   const sum = (rows: { amount: number; currency: Currency }[], c: Currency) =>
@@ -334,6 +358,7 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
     topExpenses: [...spent].sort((a, b) => lyd(b.amount, b.currency) - lyd(a.amount, a.currency)).slice(0, 10),
     outsideExpenses: [...outside].sort((a, b) => a.date.localeCompare(b.date)),
     excludedWallets: input.wallets.length - wallets.length,
+    includesHistory: !input.skipHistorical,
     negativeBalances,
   };
 }

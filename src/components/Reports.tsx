@@ -24,10 +24,11 @@ import ReactMarkdown from 'react-markdown';
 import { buildLedgerContext } from '../lib/aiContext';
 import { trimChatHistory, type ChatTurn } from '../lib/chatHistory';
 import { apiUrl } from '../lib/apiUrl';
-import { buildFinanceReport, isReportSpending, reportRows } from '../lib/financeReport';
+import { buildFinanceReport, isReportSpending, reportRows, isReportIncome, OPENING_CATEGORY, openingLabel } from '../lib/financeReport';
 import { buildWorkbook } from '../lib/exportExcel';
 import { saveFile } from '../lib/saveFile';
 import { localDateString } from '../lib/debtTotals';
+import { ImportReview, ImportedHistory, reportHistoryHidden, reportHistoryKey } from './ImportedHistory';
 import { StatementModal } from './StatementModal';
 
 export const Reports: React.FC = () => {
@@ -42,10 +43,11 @@ export const Reports: React.FC = () => {
     categories,
     wallets,
     exchangeRate,
-    hideHistoricalData,
-    setHideHistoricalData
+    hideHistoricalData: dashboardHidden,
   } = useApp();
 
+  const [hideHistoricalData, setHideHistoricalData] = useState(() => reportHistoryHidden(dashboardHidden));
+  const hasImports = allIncomes.some(i => i.isHistorical) || allExpenses.some(e => e.isHistorical);
   const { incomes, expenses } = reportRows({
     wallets, incomes: allIncomes, expenses: allExpenses, skipHistorical: hideHistoricalData,
   });
@@ -110,7 +112,7 @@ export const Reports: React.FC = () => {
         reportList[groupKey] = { income: 0, expense: 0, txs: [] };
       }
 
-      if (tx.type === 'income' && !tx.transferId && !tx.debtRole) reportList[groupKey].income += tx.amount;
+      if (tx.type === 'income' && isReportIncome(tx)) reportList[groupKey].income += tx.amount;
       if (tx.type === 'expense' && isReportSpending(tx)) reportList[groupKey].expense += tx.amount;
       reportList[groupKey].txs.push(tx);
     });
@@ -152,7 +154,7 @@ export const Reports: React.FC = () => {
     setAiLoading(true);
     setAiError(null);
 
-    const currencyIncomes = incomes.filter(i => i.currency === activeCurrency && !i.transferId && !i.debtRole);
+    const currencyIncomes = incomes.filter(i => i.currency === activeCurrency && isReportIncome(i));
     // The advisor is asked how much is being spent; a withdrawal is not spending
     // and would otherwise read as an extra month of outgoings.
     const currencyExpenses = expenses.filter(e => e.currency === activeCurrency && isReportSpending(e));
@@ -220,7 +222,7 @@ export const Reports: React.FC = () => {
   return (
     <div className="space-y-6 animate-fade-in pb-16">
       
-      {showYearReport && <StatementModal yearReview onClose={() => setShowYearReport(false)} />}
+      {showYearReport && <StatementModal yearReview initialHideHistorical={hideHistoricalData} onClose={() => setShowYearReport(false)} />}
 
       {/* 1. Header, year report & Excel export */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
@@ -258,6 +260,19 @@ export const Reports: React.FC = () => {
           )}
         </div>
       </div>
+
+      {hasImports && (
+        <ImportedHistory ar={language === 'ar'} location="reports" hidden={hideHistoricalData}
+          disabled={aiLoading || exporting}
+          onChange={hidden => {
+            setHideHistoricalData(hidden);
+            localStorage.setItem(reportHistoryKey, String(hidden));
+            setAiMessages([]);
+            setAiError(null);
+          }} />
+      )}
+
+      {!hideHistoricalData && hasImports && <ImportReview incomes={incomes} expenses={expenses} />}
 
       {/* 2. PREMIUM AI ADVISOR CARD - "Advisor's Corner" */}
       <div className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-slate-950 to-emerald-950 p-6 rounded-3xl border border-emerald-500/20 shadow-xl text-white space-y-4">
@@ -399,19 +414,6 @@ export const Reports: React.FC = () => {
           ))}
         </div>
 
-        {/* Hide Historical Data Toggle */}
-        <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-100/90 dark:bg-slate-950/95 rounded-xl cursor-pointer shadow-xs">
-          <label className="text-xs font-bold text-slate-600 dark:text-slate-400 cursor-pointer flex items-center gap-2 select-none">
-            <span>{language === 'ar' ? 'إخفاء البيانات القديمة' : 'Hide Historical'}</span>
-            <input
-              type="checkbox"
-              checked={hideHistoricalData}
-              onChange={(e) => setHideHistoricalData(e.target.checked)}
-              className="w-4 h-4 text-emerald-500 border-gray-300 rounded focus:ring-emerald-500 focus:ring-offset-0 accent-emerald-500 cursor-pointer"
-            />
-          </label>
-        </div>
-
       </div>
 
       {/* 4. Grouped Reports Accordions list */}
@@ -486,6 +488,7 @@ export const Reports: React.FC = () => {
                                   : language === 'ar' ? 'صرافة' : 'Exchange'}
                               </span>
                             )}
+                            {tx.isInternalImport && <span className="text-[10px] font-bold text-teal-600">{language === 'ar' ? 'تحويل داخلي' : 'Internal transfer'}</span>}
                             {tx.isHistorical && (
                               <span className="text-[9px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded border border-amber-200/20 dark:border-amber-900/10">
                                 {language === 'ar' ? 'بيانات قديمة/مستوردة' : 'Imported'}
@@ -496,7 +499,7 @@ export const Reports: React.FC = () => {
                             {tx.date}
                             {(() => {
                               const parsedCat = categories.find(c => c.id === tx.categoryId);
-                              const catLabel = tx.categoryName || (parsedCat ? parsedCat.name.split(' / ')[language === 'ar' ? 0 : 1] || parsedCat.name : '');
+                              const catLabel = tx.categoryId === OPENING_CATEGORY ? openingLabel(language === 'ar') : tx.categoryName || (parsedCat ? parsedCat.name.split(' / ')[language === 'ar' ? 0 : 1] || parsedCat.name : '');
                               return catLabel ? ` • ${catLabel}` : '';
                             })()}
                           </span>

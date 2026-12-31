@@ -23,6 +23,7 @@ import { fixed2, withCurrency } from '../lib/money';
 import { apiUrl } from '../lib/apiUrl';
 import { authHeader } from '../supabase';
 import { FinanceReportPages, reviewFacts } from './FinanceReportPages';
+import { ImportedHistory, reportHistoryHidden } from './ImportedHistory';
 import { PrintHeader } from './PrintHeader';
 
 const keyOf = (s: Statement) => `${s.wallet.id}-${s.currency}-${s.compartment}`;
@@ -31,8 +32,11 @@ export const StatementModal: React.FC<{
   onClose: () => void;
   /** Open ready to print this year's summary and AI review, with no statements picked. */
   yearReview?: boolean;
-}> = ({ onClose, yearReview = false }) => {
-  const { language, wallets, incomes, expenses, profile, categories, debts, exchangeRate, hideHistoricalData } = useApp();
+  initialHideHistorical?: boolean;
+}> = ({ onClose, yearReview = false, initialHideHistorical }) => {
+  const { language, wallets, incomes, expenses, profile, categories, debts, exchangeRate, hideHistoricalData: dashboardHidden } = useApp();
+  const [hideHistoricalData, setHideHistoricalData] = useState(() => initialHideHistorical ?? reportHistoryHidden(dashboardHidden));
+  const hasImports = incomes.some(i => i.isHistorical) || expenses.some(e => e.isHistorical);
   const ar = language === 'ar';
   // Every statement there is to print — a card with cash has two — each picked
   // on its own. '' covers the wallet's whole history.
@@ -49,8 +53,8 @@ export const StatementModal: React.FC<{
     [incomes, expenses, thisYear],
   );
   const all = useMemo(
-    () => wallets.flatMap((w) => buildStatements(w, incomes, expenses, from, to)),
-    [wallets, incomes, expenses, from, to],
+    () => wallets.flatMap((w) => buildStatements(w, incomes, expenses, from, to, hideHistoricalData)),
+    [wallets, incomes, expenses, from, to, hideHistoricalData],
   );
   const [selected, setSelected] = useState<string[]>(() =>
     yearReview ? [] : all.filter((x) => countsInReport(x.wallet)).map(keyOf),
@@ -187,6 +191,9 @@ export const StatementModal: React.FC<{
           </select>
         </label>
 
+        {hasImports && (
+          <ImportedHistory ar={ar} location="print" hidden={hideHistoricalData} disabled={busy} onChange={setHideHistoricalData} />
+        )}
         {option(summary, setSummary, BarChart3,
           ar ? 'التقرير المالي مع الرسوم' : 'Financial report with charts',
           ar ? 'يشمل التقرير المحافظ المخفية ما لم تستبعدها من الإجمالي. يمكنك اختيار كشوف الحسابات أدناه.' : 'Includes hidden wallets unless excluded from totals. Choose individual statements below.')}
@@ -363,6 +370,10 @@ export const StatementModal: React.FC<{
                       <span>{ar ? 'إجمالي الخصومات' : 'Total deductions'}</span>
                       <span className="tabular-nums text-rose-700" dir="ltr">{fmt(s.totalOut, '−')}</span>
                     </div>
+                    {s.hiddenNet !== 0 && <div className="flex justify-between">
+                      <span>{ar ? 'صافي الحركات المخفية' : 'Net hidden movements'}</span>
+                      <span dir="ltr">{fmt(s.hiddenNet)}</span>
+                    </div>}
                     <div className="flex justify-between border-t-2 border-slate-800 pt-1 font-black text-sm">
                       <span>{ar ? 'الرصيد الختامي' : 'Closing balance'}</span>
                       <span className="tabular-nums" dir="ltr">{fmt(s.closing)}</span>

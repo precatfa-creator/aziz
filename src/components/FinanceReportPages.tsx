@@ -10,6 +10,7 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Category, Debt, Expense, Income } from '../types';
+import { OPENING_CATEGORY, openingLabel } from '../lib/financeReport';
 import type { CategoryTotal, FinanceReport, Totals } from '../lib/financeReport';
 import { debtSummary } from '../lib/debtTotals';
 import { fixed2, withCurrency } from '../lib/money';
@@ -20,6 +21,7 @@ import { PrintHeader } from './PrintHeader';
 const MAX_CATEGORIES = 14;
 
 export const categoryLabel = (id: string, categories: Category[], ar: boolean) => {
+  if (id === OPENING_CATEGORY) return openingLabel(ar);
   const name = categories.find((c) => c.id === id)?.name;
   if (name) return name.split(' / ')[ar ? 0 : 1] || name;
   return id || (ar ? 'بدون تصنيف' : 'Uncategorised');
@@ -71,7 +73,9 @@ export const FinanceReportPages: React.FC<{
       owner={owner}
       meta={usesUsd && <p>{ar ? 'سعر الصرف: ' : 'Rate: '}<bdi dir="ltr">1 $ = {rate} LYD</bdi></p>}
     >
-      <p className="text-sm font-extrabold mt-0.5">{period}</p>
+      <p className="text-sm font-extrabold mt-0.5">{period} · {r.includesHistory
+        ? (ar ? 'مع المعاملات المستوردة' : 'Including imports')
+        : (ar ? 'دون المعاملات المستوردة' : 'Excluding imports')}</p>
       <p className="text-[10px] text-slate-600" dir="ltr" style={{ textAlign: ar ? 'right' : 'left' }}>{r.from} → {r.to}</p>
     </PrintHeader>
   );
@@ -408,7 +412,7 @@ export function reviewFacts(r: FinanceReport, categories: Category[], ar: boolea
   const owed = debtSummary(debts, incomes, expenses);
   const t = r.merged;
   return [
-    `Period: ${period} (${r.from} to ${r.to}). All amounts in LYD unless marked. 1 USD = ${rate} LYD.`,
+    `Period: ${period} (${r.from} to ${r.to}). Imported transactions ${r.includesHistory ? 'included' : 'excluded'}. All amounts in LYD unless marked. 1 USD = ${rate} LYD.`,
     `Opening balance ${n(t.opening)}; income ${n(t.income)}; spending ${n(t.spending)}${t.outside ? `, of which ${n(t.outside)} was paid from outside the wallets (${[...new Set(r.outsideExpenses.map((e) => e.externalSource!.slice(0, 40)))].slice(0, 5).join(', ')}) and did not reduce their balance` : ''}; net ${n(t.income - t.spending)}; starting balances excluded from income ${n(t.starting)}; correction for imported entries that belong to no wallet ${n(t.unlinked)}; debt money in (borrowed by me, or collected from people who owed me) ${n(t.debtIn)}; debt money out (lent by me, or repaid to people I owed) ${n(t.debtOut)}; transfers and other differences ${n(t.other)}; closing balance ${n(t.closing)}.`,
     `Open debts today: owed to me ${n(owed.owedToMe.LYD)} LYD and ${n(owed.owedToMe.USD)} USD; I owe ${n(owed.iOwe.LYD)} LYD and ${n(owed.iOwe.USD)} USD; overdue debts: ${owed.overdueCount}.`,
     'By period (income / spending / closing balance):',

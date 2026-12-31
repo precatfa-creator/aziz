@@ -8,6 +8,7 @@
  */
 
 import type { Category, Expense, Income, Wallet } from '../types.ts';
+import { movementLabel, OPENING_CATEGORY, openingLabel } from './financeReport.ts';
 import type { FinanceReport } from './financeReport.ts';
 import { isSpending } from './walletBalance.ts';
 
@@ -40,12 +41,15 @@ export interface ExcelInput {
 export function buildSheets({ incomes, expenses, wallets, categories, report, ar }: ExcelInput): { name: string; rows: Cell[][] }[] {
   const L = (a: string, e: string) => (ar ? a : e);
   const category = (id: string, fallback = '') => {
+    if (id === OPENING_CATEGORY) return openingLabel(ar);
     const c = categories.find((x) => x.id === id);
     return c ? half(c.name, ar) : fallback;
   };
   const walletName = (id?: string) => wallets.find((w) => w.id === id)?.name ?? '';
   const debt = L('دين', 'Debt');
   const kind = (r: Income | Expense, income: boolean) => {
+    if (r.isInternalImport) return L('تحويل داخلي مستورد', 'Imported internal transfer');
+    if (r.categoryId === OPENING_CATEGORY) return L('رصيد بداية محسوب كدخل', 'Opening balance counted as income');
     if (income) return (r as Income).isOpening ? L('دخل (رصيد بداية محفظة)', 'Income (wallet starting money)') : r.transferId ? L('تحويل وارد', 'Transfer in') : r.debtRole ? debt : L('دخل', 'Income');
     const e = r as Expense;
     if (e.isRefunded) return L('مسترجع', 'Refunded');
@@ -58,9 +62,9 @@ export function buildSheets({ incomes, expenses, wallets, categories, report, ar
   // Old imports lack transfer IDs. Labels can also describe genuine payments,
   // so flag them for review without silently reclassifying them.
   const review = (r: Income | Expense) => {
-    if (!r.isHistorical || r.transferId || r.debtRole) return '';
+    if (!r.isHistorical || r.transferId || r.debtRole || r.isInternalImport) return '';
     const label = category(r.categoryId, r.categoryName).trim();
-    return /^(من البطاقة إلى كاش|سحب رصيد|تحويل رصيد|إضافة رصيد|transfer|cash withdrawal|card to cash)$/i.test(label)
+    return movementLabel(label)
       ? L('راجع الحركة المستوردة', 'Review imported movement') : '';
   };
   const all = [
@@ -72,7 +76,7 @@ export function buildSheets({ incomes, expenses, wallets, categories, report, ar
     {
       name: L('المعاملات', 'Transactions'),
       rows: [
-        [L('التاريخ', 'Date'), L('النوع', 'Type'), L('العنوان', 'Title'), L('وارد', 'In'), L('صادر', 'Out'), L('العملة', 'Currency'), L('المحفظة', 'Wallet'), L('التصنيف', 'Category'), L('الملاحظات', 'Notes'), L('مراجعة', 'Review')].map(text),
+        [L('التاريخ', 'Date'), L('النوع', 'Type'), L('العنوان', 'Title'), L('وارد', 'In'), L('صادر', 'Out'), L('العملة', 'Currency'), L('المحفظة', 'Wallet'), L('التصنيف', 'Category'), L('الملاحظات', 'Notes'), L('مراجعة', 'Review'), L('مستورد', 'Imported')].map(text),
         ...all.map(({ r, income }) => [
           excelDate(r.date),
           text(kind(r, income)),
@@ -84,6 +88,7 @@ export function buildSheets({ incomes, expenses, wallets, categories, report, ar
           text(category(r.categoryId, r.categoryName)),
           text(r.notes || ''),
           text(review(r)),
+          text(r.isHistorical ? L('نعم', 'Yes') : ''),
         ]),
       ],
     },
@@ -124,6 +129,7 @@ export function buildSheets({ incomes, expenses, wallets, categories, report, ar
         [text(L('صادر للديون', 'Paid through debts')), money(-report.merged.debtOut)],
         [text(L('تحويلات وفروق أخرى', 'Transfers and other differences')), money(report.merged.other)],
         [text(L('الرصيد الختامي', 'Closing balance')), money(report.merged.closing)],
+        [text(L('المعاملات المستوردة', 'Imported transactions')), text(report.includesHistory ? L('مشمولة', 'Included') : L('مستبعدة', 'Excluded'))],
       ],
     },
     ...(report.negativeBalances.length ? [{

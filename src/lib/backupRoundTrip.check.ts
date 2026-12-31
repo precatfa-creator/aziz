@@ -204,4 +204,11 @@ assert.equal(inserted.expenses[1].project_settled, undefined);
 const salary = inserted.categories.find((c: any) => c.name.includes('Salary'));
 assert.equal(salary.parent_id, foodId);
 
+
+const restored = stubClient();
+const movement = { title: 'Cash', currency: 'LYD', date: '2026-01-01', amount: 5, isHistorical: true, isInternalImport: true };
+await restoreBackup({ ...onDisk, incomes:[movement], expenses:[movement] }, 'u2', restored.client);
+assert.equal(restored.inserted.incomes[0].is_internal_import,true);
+assert.equal(restored.inserted.expenses[0].is_internal_import,true);
+
 console.log('backupRoundTrip: all checks passed');

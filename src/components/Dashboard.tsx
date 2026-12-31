@@ -35,7 +35,8 @@ import {
   Cell 
 } from 'recharts';
 import { countsInTotal, walletTotals } from '../lib/walletBalance';
-import { lastMonths, isReportSpending, reportRows } from '../lib/financeReport';
+import { ImportedHistory } from './ImportedHistory';
+import { lastMonths, isReportIncome, isReportSpending, reportRows, OPENING_CATEGORY } from '../lib/financeReport';
 import { setAmountsVisible, useAmountsVisible } from '../lib/amountPrivacy';
 import { debtSummary, localDateString } from '../lib/debtTotals';
 
@@ -58,7 +59,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
     addExpense,
     wallets,
     debts,
-    hideHistoricalData,
+    hideHistoricalData, setHideHistoricalData,
     setSelectedCompartmentFilter
   } = useApp();
 
@@ -66,7 +67,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
     wallets, incomes: allIncomes, expenses: allExpenses, skipHistorical: hideHistoricalData,
   }, countsInTotal);
   const spending = expenses.filter(isReportSpending);
-  const earnings = incomes.filter((i) => !i.transferId && !i.debtRole);
+  const earnings = incomes.filter(isReportIncome);
   const amountsVisible = useAmountsVisible();
 
   const [activeCurrency, setActiveCurrency] = useState<'LYD' | 'USD' | 'MERGED'>('MERGED');
@@ -152,7 +153,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
 
   // Combine trans for recent list
   const recentTransactions = [
-    ...incomes.map(i => ({ ...i, type: 'income' as const })),
+    ...incomes.filter(i => i.categoryId !== OPENING_CATEGORY).map(i => ({ ...i, type: 'income' as const })),
     ...expenses.map(e => ({ ...e, type: 'expense' as const }))
   ].sort((x, y) => y.date.localeCompare(x.date)).slice(0, 5);
 
@@ -319,6 +320,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
               : `Currencies are merged with active manual conversion rate: 1 USD = ${exchangeRate} LYD.`}
           </span>
         </div>
+      )}
+
+      {(allIncomes.some(i => i.isHistorical) || allExpenses.some(e => e.isHistorical)) && (
+        <ImportedHistory location="dashboard" ar={language === 'ar'} hidden={hideHistoricalData} onChange={setHideHistoricalData} />
       )}
 
       {/* 2. Top Statistics Cards */}

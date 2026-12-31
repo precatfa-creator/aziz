@@ -356,4 +356,17 @@ await as(O, null, async () => {
   assert.equal(cashPair.outgoing.expense_kind,'cash_spend');
 });
 await as(V, 'viewer', () => rejects(transfer(true,0.5), 'viewer transfer'));
+
+// Historical movement flags are opt-in, owner-only and reversible.
+await as(O, null, async () => {
+  for (const table of ['expenses', 'incomes']) {
+    const id = (await db.query(`insert into ${table}(user_id,amount,currency,date,title,is_historical)
+      values ('${O}', 50,'LYD','2026-02-01','Imported',true) returning id`)).rows[0].id;
+    const set = value => db.query(`update ${table} set is_internal_import=${value} where id='${id}' returning amount::int`);
+    assert.equal((await set(true)).rows[0].amount, 50);
+    await rejects(db.exec(`update ${table} set is_historical=false where id='${id}'`),'flag on ordinary row');
+    assert.equal((await set(false)).rows[0].amount, 50);
+  }
+});
+
 console.log('sharing.check: all assertions passed');

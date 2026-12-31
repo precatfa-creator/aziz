@@ -42,6 +42,8 @@ export interface Income {
   priority?: 'low' | 'medium' | 'high';
   walletId?: string;
   isHistorical?: boolean;
+  /** User-classified unpaired movement from a historical import. */
+  isInternalImport?: boolean;
   categoryName?: string;
   isOpening?: boolean;
   /** Set when this row is the receiving half of a transfer or currency exchange. */
@@ -80,6 +82,8 @@ export interface Expense {
   priority?: 'low' | 'medium' | 'high';
   walletId?: string;
   isHistorical?: boolean;
+  /** User-classified unpaired movement from a historical import. */
+  isInternalImport?: boolean;
   categoryName?: string;
   /** Which compartment of the wallet moved. Undefined reads as 'wallet_spend'. */
   expenseKind?: 'wallet_spend' | 'cash_withdrawal' | 'cash_spend';
