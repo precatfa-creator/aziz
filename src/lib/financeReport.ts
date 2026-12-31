@@ -23,7 +23,6 @@ import type { Expense, Income, Wallet } from '../types.ts';
 import {
   CURRENCIES,
   convertAmount,
-  isEarning,
   isSpending,
   roundMoney,
   walletBalance,
@@ -153,12 +152,11 @@ export const isReportIncome = (i: Income) => !i.isInternalImport && !i.transferI
 /** Normalize report rows without changing the ledger or wallet balances. */
 export function reportRows(
   input: Pick<ReportInput, 'wallets' | 'incomes' | 'expenses' | 'skipHistorical'>,
-  includeWallet = countsInReport,
 ) {
   const wallets = new Map(input.wallets.map(w => [w.id, w]));
   const visible = (r: Income | Expense) => {
     const wallet = r.walletId && wallets.get(r.walletId);
-    return (!wallet || includeWallet(wallet)) && !(input.skipHistorical && r.isHistorical);
+    return (!wallet || countsInReport(wallet)) && !(input.skipHistorical && r.isHistorical);
   };
   const openingEntry = new Map<string, Income>();
   for (const i of input.incomes) {
@@ -190,7 +188,7 @@ export function reportRows(
   // Derived only in reports. Never save a ledger transaction or add funds to
   // walletBalance, which already uses the wallet's initialBalance.
   for (const w of input.wallets) {
-    if (!includeWallet(w) || openingEntry.has(w.id) || !(w.initialBalance > 0)) continue;
+    if (!countsInReport(w) || openingEntry.has(w.id) || !(w.initialBalance > 0)) continue;
     const row: Income = {
       id: 'opening:' + w.id, walletId: w.id, userId: w.userId, amount: w.initialBalance,
       currency: w.currency, date: openedOn.get(w.id)!, isOpening: true,
@@ -205,6 +203,19 @@ export function reportRows(
 
 export const isReportSpending = (e: Expense) =>
   isSpending(e) || (!!e.externalSource && !e.isRefunded && !e.transferId && !e.debtRole && e.expenseKind !== 'cash_withdrawal');
+
+/** Income covers the same wallets as reports. Hidden wallet activity
+ * stays out of the dashboard feed and spending statistics. */
+export function dashboardRows(input: Pick<ReportInput, 'wallets' | 'incomes' | 'expenses' | 'skipHistorical'>) {
+  const { incomes, expenses } = reportRows(input);
+  const hidden = new Set(input.wallets.filter(w => w.isHidden).map(w => w.id));
+  const visible = (r: Income | Expense) => !r.walletId || !hidden.has(r.walletId);
+  return {
+    earnings: incomes.filter(isReportIncome),
+    incomes: incomes.filter(i => visible(i) && i.categoryId !== OPENING_CATEGORY),
+    expenses: expenses.filter(visible),
+  };
+}
 
 export function buildFinanceReport(input: ReportInput): FinanceReport {
   const { rate, today } = input;
@@ -225,14 +236,13 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
   // The wallet, not its entry, says how much it opened with and in which currency:
   // the balance is built on the wallet, and the two can be edited apart.
   const opened = wallets.filter((w) => w.initialBalance && openedOn.get(w.id)! >= from && openedOn.get(w.id)! <= to);
-  const openingIncome = incomes.filter(i => i.isOpening && flows(i) && isReportIncome(i));
   const starting = opened
     .filter((w) => {
       const entry = openingEntry.get(w.id);
       return !entry || !flows(entry) || entry.transferId || entry.debtRole;
     })
     .map((w) => ({ amount: w.initialBalance, currency: w.currency }));
-  const earned = [...incomes.filter((i) => flows(i) && isEarning(i)), ...openingIncome];
+  const earned = incomes.filter(i => flows(i) && isReportIncome(i));
   const isOutside = (e: Expense) => !!e.externalSource && !e.isRefunded;
   const spent = expenses.filter((e) => flows(e) && isReportSpending(e));
   const outside = spent.filter(isOutside);

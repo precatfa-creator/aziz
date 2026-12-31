@@ -7,8 +7,7 @@
  */
 
 import assert from 'node:assert';
-import { countsInTotal } from './walletBalance.ts';
-import { buildFinanceReport, lastMonths, monthsBetween, reportRows } from './financeReport.ts';
+import { dashboardRows, buildFinanceReport, lastMonths, monthsBetween, reportRows } from './financeReport.ts';
 
 let seq = 0;
 const at = new Date('2025-01-01T00:00:00Z');
@@ -84,7 +83,10 @@ assert.strictEqual(buildFinanceReport({ ...base, incomes: [row('2026-02-01', 7, 
   assert.strictEqual(hidden.wallets.find(x => x.wallet.id === 'hidden')?.closing, -100);
   assert.strictEqual(hidden.negativeBalances[0].balance, -100);
   assert.ok(!hidden.wallets.some(x => x.wallet.id === 'out'));
-  const dashboard = reportRows(input, countsInTotal);
+  const dashboard = dashboardRows(input);
+  assert.deepStrictEqual(dashboard.earnings, dashboardRows(visible).earnings);
+  assert.equal(dashboard.earnings.filter(r => r.date.startsWith('2026')).reduce((v,r) => v + r.amount,0), hidden.merged.income);
+  assert.ok(!dashboard.earnings.some(r => r.walletId === 'out'));
   assert.ok(![...dashboard.incomes, ...dashboard.expenses].some(x => x.walletId === 'hidden'));
 }
 
@@ -159,6 +161,11 @@ assert.deepStrictEqual(monthsBetween('2026-11-20', '2027-01-01'), ['2026-11', '2
   assert.deepStrictEqual([full.merged.income,full.merged.spending,full.merged.closing,full.merged.other], [140,70,80,0]);
   assert.deepStrictEqual([hidden.merged.income,hidden.merged.spending,hidden.merged.closing,hidden.merged.other], [100,20,80,0]);
   assert.equal(full.buckets[1].income,100);
+  for (const skipHistorical of [true, false]) {
+    const dash = dashboardRows({ ...input, skipHistorical });
+    assert.equal(dash.earnings.reduce((sum,i) => sum + i.amount,0), (skipHistorical ? hidden : full).merged.income);
+    assert.ok(!dash.incomes.some(i => i.isOpening));
+  }
   assert.equal(hidden.topExpenses.length,1);
   assert.equal(reportRows(input).incomes.length,3);
   assert.equal(input.incomes.length,2);

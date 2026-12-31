@@ -36,7 +36,7 @@ import {
 } from 'recharts';
 import { countsInTotal, walletTotals } from '../lib/walletBalance';
 import { ImportedHistory } from './ImportedHistory';
-import { lastMonths, isReportIncome, isReportSpending, reportRows, OPENING_CATEGORY } from '../lib/financeReport';
+import { lastMonths, isReportSpending, dashboardRows } from '../lib/financeReport';
 import { setAmountsVisible, useAmountsVisible } from '../lib/amountPrivacy';
 import { debtSummary, localDateString } from '../lib/debtTotals';
 
@@ -63,11 +63,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
     setSelectedCompartmentFilter
   } = useApp();
 
-  const { incomes, expenses } = reportRows({
+  const { earnings, incomes, expenses } = dashboardRows({
     wallets, incomes: allIncomes, expenses: allExpenses, skipHistorical: hideHistoricalData,
-  }, countsInTotal);
+  });
   const spending = expenses.filter(isReportSpending);
-  const earnings = incomes.filter(isReportIncome);
   const amountsVisible = useAmountsVisible();
 
   const [activeCurrency, setActiveCurrency] = useState<'LYD' | 'USD' | 'MERGED'>('MERGED');
@@ -153,7 +152,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
 
   // Combine trans for recent list
   const recentTransactions = [
-    ...incomes.filter(i => i.categoryId !== OPENING_CATEGORY).map(i => ({ ...i, type: 'income' as const })),
+    ...incomes.map(i => ({ ...i, type: 'income' as const })),
     ...expenses.map(e => ({ ...e, type: 'expense' as const }))
   ].sort((x, y) => y.date.localeCompare(x.date)).slice(0, 5);
 
@@ -389,6 +388,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
               <h3 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white">
                 {formatMoney(stats.income, activeCurrency)}
               </h3>
+              {wallets.some(w => w.isHidden && w.countInTotal !== false) && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {language === 'ar' ? 'يشمل دخل المحافظ المخفية كما في التقارير' : 'Includes hidden wallet income, as in reports'}
+                </p>
+              )}
             </div>
             <div className="w-12 h-12 rounded-2xl bg-brand-green/20 text-emerald-600 dark:bg-brand-green/10 dark:text-brand-green flex items-center justify-center relative z-10">
               <TrendingUp className="w-6 h-6" />

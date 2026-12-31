@@ -796,9 +796,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     else setExpenses(rows => rows.map(r => r.id === id ? mapExpense(data) : r));
   };
 
+  // Fetch the full ledger even when PostgREST caps the response size.
+  // Keyset pagination keeps the order stable across page boundaries.
+  const fetchLedger = async (table: 'incomes' | 'expenses', uid: string) => {
+    const rows: any[] = [];
+    const limit = 500;
+    for (;;) {
+      let query = supabase.from(table).select('*', { count: 'exact' })
+        .eq('user_id', uid).order('id').limit(limit);
+      if (rows.length) query = query.gt('id', rows[rows.length - 1].id);
+      const { data, error, count } = await query;
+      if (error) return { data: null, error };
+      rows.push(...data);
+      if (!data.length || data.length >= (count ?? limit)) return { data: rows, error: null };
+    }
+  };
+
   // Fetch every table for initial hydration and realtime reconnect recovery.
   // Sort orders mirror the old onSnapshot listeners.
-  const fetchAllData = async () => {
+  const fetchAllData = async (uid: string) => {
     const [
       categoriesRes,
       incomesRes,
@@ -813,8 +829,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       debtsRes,
     ] = await Promise.all([
       supabase.from("categories").select("*"),
-      supabase.from("incomes").select("*"),
-      supabase.from("expenses").select("*"),
+      fetchLedger("incomes", uid),
+      fetchLedger("expenses", uid),
       supabase.from("future_purchases").select("*"),
       supabase.from("savings_groups").select("*"),
       supabase.from("projects").select("*"),
@@ -899,10 +915,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     uid: string,
   ) => {
     const ownerColumn = table === "profiles" ? "id" : "user_id";
-    const { data, error } = await supabase
-      .from(table)
-      .select("*")
-      .eq(ownerColumn, uid);
+    const { data, error } = table === "incomes" || table === "expenses"
+      ? await fetchLedger(table, uid)
+      : await supabase.from(table).select("*").eq(ownerColumn, uid);
 
     if (error) {
       logSupabaseError(error, `${table}/realtime-refetch`);
@@ -980,7 +995,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     // loading screen costs one round trip instead of two.
     const [{ data, error }] = await Promise.all([
       supabase.from("profiles").select("*").eq("id", uid).single(),
-      fetchAllData(),
+      fetchAllData(uid),
     ]);
     if (error) {
       logSupabaseError(error, "profiles/get");
