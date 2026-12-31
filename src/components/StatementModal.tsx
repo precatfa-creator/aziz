@@ -17,7 +17,7 @@ import { BarChart3, BrainCircuit, Check, Eye, EyeOff, FileText, Loader2, Printer
 import { useApp } from '../context/AppContext';
 import { buildStatements, type Statement } from '../lib/statement';
 import { printPage } from '../lib/printPage';
-import { buildFinanceReport } from '../lib/financeReport';
+import { buildFinanceReport, countsInReport } from '../lib/financeReport';
 import { localDateString } from '../lib/debtTotals';
 import { fixed2, withCurrency } from '../lib/money';
 import { apiUrl } from '../lib/apiUrl';
@@ -53,7 +53,7 @@ export const StatementModal: React.FC<{
     [wallets, incomes, expenses, from, to],
   );
   const [selected, setSelected] = useState<string[]>(() =>
-    yearReview ? [] : all.filter((x) => !x.wallet.isHidden).map(keyOf),
+    yearReview ? [] : all.filter((x) => countsInReport(x.wallet)).map(keyOf),
   );
   const [summary, setSummary] = useState(true);
   const [withAdvice, setWithAdvice] = useState(yearReview);
@@ -189,7 +189,7 @@ export const StatementModal: React.FC<{
 
         {option(summary, setSummary, BarChart3,
           ar ? 'التقرير المالي مع الرسوم' : 'Financial report with charts',
-          ar ? 'الملخص والتدفق النقدي والتصنيفات وحالة المحافظ، كل قسم في صفحة.' : 'Overview, cash flow, categories and wallet status, each on its own page.')}
+          ar ? 'يشمل التقرير المحافظ المخفية ما لم تستبعدها من الإجمالي. يمكنك اختيار كشوف الحسابات أدناه.' : 'Includes hidden wallets unless excluded from totals. Choose individual statements below.')}
         {summary && option(withAdvice, setWithAdvice, BrainCircuit,
           ar ? 'خلاصة ونصائح بالذكاء الاصطناعي' : 'AI review and advice',
           ar ? 'تُرسل أرقام التقرير إلى Gemini لكتابة صفحة ختامية. يحتاج إنترنت.' : 'Sends the report’s figures to Gemini, which writes a closing page. Needs internet.')}

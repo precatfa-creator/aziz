@@ -625,8 +625,8 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
                     </span>
                     <span className="block mt-0.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
                       {language === "ar"
-                        ? "أزل التحديد لإبقاء المحفظة ظاهرة دون احتسابها في الإجمالي. المحفظة المخفية لا تُحسب أبداً."
-                        : "Untick to keep the wallet visible but leave it out of the total. A hidden wallet is never counted."}
+                        ? "الإخفاء يؤثر على الرئيسية فقط. أزل التحديد لاستبعاد المحفظة من إجمالي الرئيسية والتقارير المالية."
+                        : "Hiding only affects the dashboard. Uncheck to exclude this wallet from dashboard totals and financial reports."}
                     </span>
                   </span>
                 </label>
@@ -733,7 +733,7 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
                       );
                     }}
                     className="p-1 text-slate-500 hover:text-brand-teal dark:text-slate-400 dark:hover:text-brand-teal rounded-lg cursor-pointer transition-colors"
-                    title={language === "ar" ? "إخفاء / إظهار (المخفية لا تُحسب في الإجمالي)" : "Show / hide (hidden wallets are not in the total)"}
+                    title={language === "ar" ? "إخفاء أو إظهار في الرئيسية فقط" : "Show or hide on dashboard only"}
                   >
                     {wallet.isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                   </button>
@@ -785,7 +785,7 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
                     {wallet.isCard === false ? <Banknote className="w-2.5 h-2.5" /> : <CreditCard className="w-2.5 h-2.5" />}
                     {wallet.isCard === false ? (language === "ar" ? "نقد" : "Cash") : (language === "ar" ? "بطاقة" : "Card")}
                   </span>
-                  {!wallet.isHidden && wallet.countInTotal === false && (
+                  {wallet.countInTotal === false && (
                     <span
                       className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400"
                       title={language === "ar" ? "مستبعدة من الرصيد الكلي" : "Excluded from the total balance"}
@@ -797,10 +797,10 @@ export const WalletManager: React.FC<WalletManagerProps> = ({ setCurrentTab }) =
                   {wallet.isHidden && (
                     <span
                       className="inline-flex items-center gap-0.5 rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-slate-500 dark:text-slate-400"
-                      title={language === "ar" ? "مخفية من الرئيسية وغير محسوبة في الإجمالي" : "Hidden from the dashboard and not counted in the total"}
+                      title={language === "ar" ? "مخفية من الرئيسية" : "Hidden from the dashboard"}
                     >
                       <EyeOff className="w-2.5 h-2.5" />
-                      {language === "ar" ? "مخفية، غير محسوبة" : "Hidden, not counted"}
+                      {language === "ar" ? "مخفية من الرئيسية" : "Hidden on dashboard"}
                     </span>
                   )}
                   <p className="text-[10px] text-slate-400 font-bold">

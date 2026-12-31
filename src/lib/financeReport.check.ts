@@ -7,7 +7,8 @@
  */
 
 import assert from 'node:assert';
-import { buildFinanceReport, lastMonths, monthsBetween } from './financeReport.ts';
+import { countsInTotal } from './walletBalance.ts';
+import { buildFinanceReport, lastMonths, monthsBetween, reportRows } from './financeReport.ts';
 
 let seq = 0;
 const at = new Date('2025-01-01T00:00:00Z');
@@ -22,7 +23,7 @@ const incomes = [
   row('2026-01-01T00:01', 500),
   row('2026-03-10', 20, { walletId: 'b', currency: 'USD', transferId: 'x1' }),
   row('2026-04-01', 50, { debtId: 'd', debtRole: 'repayment' }),
-  row('2026-05-01', 9999, { walletId: 'hidden' }),
+  row('2026-05-01', 9999, { walletId: 'out' }),
   row('2025-01-01', 1000, { isOpening: true }),
 ];
 const expenses = [
@@ -42,12 +43,12 @@ const r = buildFinanceReport({ ...base, from: '2026-01-01', to: '2026-12-31' });
 for (const t of [...r.byCurrency, r.merged])
   assert.ok(Math.abs(t.opening + t.income - t.spending + t.outside + t.starting + t.unlinked + t.debtIn - t.debtOut + t.other - t.closing) < 0.011, 'does not reconcile');
 const lyd = r.byCurrency.find((t) => t.currency === 'LYD')!;
-assert.deepStrictEqual([lyd.opening, lyd.income, lyd.spending, lyd.outside, lyd.debtIn, lyd.debtOut, lyd.other, lyd.closing], [1100, 500, 240, 40, 50, 80, -100, 1270]);
+assert.deepStrictEqual([lyd.opening, lyd.income, lyd.spending, lyd.outside, lyd.debtIn, lyd.debtOut, lyd.other, lyd.closing], [6100, 500, 240, 40, 50, 80, -100, 6270]);
 assert.strictEqual(r.merged.spending, 240 + 5 * 5, 'dollars convert at the rate, and gold counts as spending');
 assert.deepStrictEqual(r.outsideExpenses.map((e) => e.externalSource), ['Gold']);
 assert.strictEqual(r.buckets[5].outside, 40);
-assert.strictEqual(r.merged.closing, 1270 + 15 * 5, 'hidden and opted-out wallets stay out of the total');
-assert.strictEqual(r.excludedWallets, 2);
+assert.strictEqual(r.merged.closing, 6270 + 15 * 5, 'hidden wallets count unless explicitly excluded');
+assert.strictEqual(r.excludedWallets, 1);
 for (const x of r.wallets) assert.strictEqual(x.opening + x.moneyIn - x.moneyOut, x.closing, `${x.wallet.id} does not reconcile`);
 assert.ok(Math.abs(r.wallets.reduce((s, x) => s + x.share, 0) - 1) < 1e-9);
 
@@ -63,6 +64,29 @@ assert.strictEqual(buildFinanceReport({ ...base, today: '2026-03-15', expenses: 
 // More than two years of history falls back to one column per year.
 assert.deepStrictEqual(buildFinanceReport({ ...base, incomes: [row('2023-05-01', 1), ...incomes], from: '', to: '' }).buckets.map((b) => b.key), ['2023', '2024', '2025', '2026', '2027']);
 assert.strictEqual(buildFinanceReport({ ...base, incomes: [row('2026-02-01', 7, { isHistorical: true })], from: '2026-01-01', to: '2026-12-31', skipHistorical: true }).merged.income, 0);
+
+// The dashboard still hides a wallet. Its report rows and totals stay identical.
+{
+  const input = {
+    ...base, from: '2026-01-01', to: '2026-12-31',
+    incomes: [...incomes, row('2026-05-01', 300, { walletId: 'hidden' })],
+    expenses: [...expenses, row('2026-06-01', 5400, { walletId: 'hidden' })],
+  };
+  const visible = { ...input, wallets: wallets.map(w => ({ ...w, isHidden: false })) };
+  const hidden = buildFinanceReport(input);
+  const shown = buildFinanceReport(visible);
+  assert.deepStrictEqual(reportRows(input), reportRows(visible));
+  assert.deepStrictEqual(hidden.merged, shown.merged);
+  assert.deepStrictEqual(hidden.buckets, shown.buckets);
+  assert.deepStrictEqual(hidden.categories, shown.categories);
+  assert.strictEqual(hidden.merged.income, 800);
+  assert.strictEqual(hidden.merged.spending, 5665);
+  assert.strictEqual(hidden.wallets.find(x => x.wallet.id === 'hidden')?.closing, -100);
+  assert.strictEqual(hidden.negativeBalances[0].balance, -100);
+  assert.ok(!hidden.wallets.some(x => x.wallet.id === 'out'));
+  const dashboard = reportRows(input, countsInTotal);
+  assert.ok(![...dashboard.incomes, ...dashboard.expenses].some(x => x.walletId === 'hidden'));
+}
 
 // The dashboard chart must cross a new year: it used to stop at 2026.
 assert.deepStrictEqual(lastMonths('2027-01-01', 5), ['2026-09', '2026-10', '2026-11', '2026-12', '2027-01']);

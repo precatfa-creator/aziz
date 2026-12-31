@@ -64,7 +64,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setCurrentTab }) => {
 
   const { incomes, expenses } = reportRows({
     wallets, incomes: allIncomes, expenses: allExpenses, skipHistorical: hideHistoricalData,
-  });
+  }, countsInTotal);
   const spending = expenses.filter(isReportSpending);
   const earnings = incomes.filter((i) => !i.transferId && !i.debtRole);
   const amountsVisible = useAmountsVisible();

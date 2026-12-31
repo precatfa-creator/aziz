@@ -215,7 +215,7 @@ export const FinanceReportPages: React.FC<{
           {ar ? 'لا تدخل التحويلات والسحوبات النقدية المسجّلة كحركات داخلية والديون في الدخل أو المصروف.' : 'Recorded transfers, cash withdrawals and debts are not counted as income or spending.'}
           {r.merged.unlinked !== 0 && (ar ? ' قد تتضمن القيود المستوردة تحويلات غير مميّزة. راجعها في ملف إكسل.' : ' Imported entries may include unmarked transfers. Review them in Excel.')}
           {hasOutside && (ar ? ' يشمل المصروف ما دُفع من خارج المحافظ (كالذهب)، ولا ينقص ذلك من رصيدها.' : ' Spending includes costs paid from outside the wallets (such as gold); these do not reduce their balance.')}
-          {r.excludedWallets > 0 && (ar ? ` لا يشمل التقرير المحافظ المخفية أو المستبعدة من الإجمالي (${r.excludedWallets}).` : ` Hidden wallets and wallets left out of the total are not included (${r.excludedWallets}).`)}
+          {r.excludedWallets > 0 && (ar ? ` لا يشمل التقرير المحافظ المستبعدة من الإجمالي (${r.excludedWallets}).` : ` Wallets explicitly excluded from totals are omitted (${r.excludedWallets}).`)}
           {usesUsd && (ar ? ' حُوّل الدولار إلى الدينار بسعر الصرف الحالي في التطبيق.' : ' Dollars are converted at the app’s current rate.')}
         </p>
       </section>

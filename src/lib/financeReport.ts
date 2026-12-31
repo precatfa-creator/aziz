@@ -5,7 +5,7 @@
  * The numbers behind the printed financial summary, the year-end review and the
  * Excel export. One calculation feeds all three so they can never disagree.
  *
- * It covers the wallets that count in the dashboard total, and it reconciles:
+ * Reports include hidden wallets unless explicitly excluded from totals:
  *   opening + income - spending + outside + starting + unlinked + debtIn - debtOut
  *     + other = closing
  * `spending` is everything that was bought, including what was paid from outside
@@ -23,7 +23,6 @@ import type { Expense, Income, Wallet } from '../types.ts';
 import {
   CURRENCIES,
   convertAmount,
-  countsInTotal,
   isEarning,
   isSpending,
   roundMoney,
@@ -138,12 +137,18 @@ export function lastMonths(today: string, n: number): string[] {
   return monthsBetween(`${Math.floor(start / 12)}-${String((start % 12) + 1).padStart(2, '0')}`, today);
 }
 
+// Visibility only controls the dashboard. The separate opt-out applies everywhere.
+export const countsInReport = (wallet: Wallet) => wallet.countInTotal !== false;
+
 /** Normalize report rows without changing the ledger or wallet balances. */
-export function reportRows(input: Pick<ReportInput, 'wallets' | 'incomes' | 'expenses' | 'skipHistorical'>) {
+export function reportRows(
+  input: Pick<ReportInput, 'wallets' | 'incomes' | 'expenses' | 'skipHistorical'>,
+  includeWallet = countsInReport,
+) {
   const wallets = new Map(input.wallets.map(w => [w.id, w]));
   const visible = (r: Income | Expense) => {
     const wallet = r.walletId && wallets.get(r.walletId);
-    return (!wallet || countsInTotal(wallet)) && !(input.skipHistorical && r.isHistorical);
+    return (!wallet || includeWallet(wallet)) && !(input.skipHistorical && r.isHistorical);
   };
   const openingEntry = new Map<string, Income>();
   for (const i of input.incomes) {
@@ -166,8 +171,7 @@ export const isReportSpending = (e: Expense) =>
 
 export function buildFinanceReport(input: ReportInput): FinanceReport {
   const { rate, today } = input;
-  const wallets = input.wallets.filter(countsInTotal);
-  const excluded = new Set(input.wallets.filter((w) => !countsInTotal(w)).map((w) => w.id));
+  const wallets = input.wallets.filter(countsInReport);
   // Balances include historical activity even when the user hides those flows.
   const { incomes, expenses, openingEntry } = reportRows({ ...input, skipHistorical: false });
   const openedOn = new Map<string, string>();
@@ -329,7 +333,7 @@ export function buildFinanceReport(input: ReportInput): FinanceReport {
     wallets: walletRows,
     topExpenses: [...spent].sort((a, b) => lyd(b.amount, b.currency) - lyd(a.amount, a.currency)).slice(0, 10),
     outsideExpenses: [...outside].sort((a, b) => a.date.localeCompare(b.date)),
-    excludedWallets: excluded.size,
+    excludedWallets: input.wallets.length - wallets.length,
     negativeBalances,
   };
 }
