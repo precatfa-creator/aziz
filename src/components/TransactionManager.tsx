@@ -4,6 +4,8 @@
  */
 
 import React, { useState, useEffect, useRef } from "react";
+import { WalletTransferDialog, transferRoute } from "./WalletTransferForm";
+import type { WalletTransferPair } from "../context/AppContext";
 import { useApp } from "../context/AppContext";
 import {
   Plus,
@@ -65,6 +67,7 @@ interface TransactionManagerProps {
 }
 
 export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultType }) => {
+  const [editingTransfer, setEditingTransfer] = useState<WalletTransferPair | null>(null);
   const {
     t,
     language,
@@ -3127,6 +3130,8 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                   : (tx.categoryName || t.none);
                 // A split purchase shows its full total; its parts are listed below.
                 const parts = (tx as any).splitParts as typeof expenses | undefined;
+                const pair: WalletTransferPair | null = tx.type === "expense" && tx.transferPair && tx.currency === tx.transferPair.currency
+                  ? { outgoing: tx, incoming: tx.transferPair } : null;
                 const outsideAmount = parts
                   ? parts.reduce((acc, p) => acc + (p.externalSource ? p.amount : 0), 0)
                   : (tx as any).externalSource ? tx.amount : 0;
@@ -3397,6 +3402,11 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                             {tx.currency === "LYD" ? t.lydSymbol : t.usdSymbol}
                           </span>
                           )}
+                          {pair && (
+                            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-300 mt-1">
+                              {transferRoute(pair, wallets, language === "ar")}
+                            </span>
+                          )}
                           {/* A label as well as a colour, so the movement reads
                               as a movement without relying on the teal alone. */}
                           {(tx as any).transferPair && (
@@ -3465,10 +3475,14 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
                               <Eye className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {/* A transfer is not editable. Its two legs encode the
-                              rate between them, so changing one amount would
-                              silently restate a rate the other leg still
-                              contradicts. Delete the pair and re-enter it. */}
+                          {pair && (
+                            <button type="button" onClick={() => setEditingTransfer(pair)}
+                              title={language === "ar" ? "تعديل التحويل" : "Edit transfer"}
+                              aria-label={language === "ar" ? "تعديل التحويل" : "Edit transfer"}
+                              className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 rounded-xl cursor-pointer">
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                          )}
                           {/* A split purchase is edited part by part, from its list above. */}
                           {!tx.debtId && !(tx as any).transferPair && !parts && (
                             <button
@@ -4284,6 +4298,9 @@ export const TransactionManager: React.FC<TransactionManagerProps> = ({ defaultT
         )}
       </AnimatePresence>
 
+      {editingTransfer && (
+        <WalletTransferDialog pair={editingTransfer} onClose={() => setEditingTransfer(null)} />
+      )}
       <ConfirmModal
         isOpen={confirmModalState.isOpen}
         onClose={() => setConfirmModalState((prev) => ({ ...prev, isOpen: false }))}

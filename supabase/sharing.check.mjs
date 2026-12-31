@@ -315,4 +315,45 @@ await as(V, 'viewer', async () => {
   await rejects(db.exec(`insert into debts(user_id,person,amount,direction,currency)
     values ('${O}','Other',1,'i_owe','USD')`),'foreign debt insert');
 });
+// Reproduce a card emptied by withdrawing its final dinar. Only cash can
+// fund the transfer. The two legs must change together or neither may change.
+const source = '10000000-0000-0000-0000-000000000003';
+const target = '10000000-0000-0000-0000-000000000004';
+const transfer = async (cash, amount, pair, toCash = true, title = 'Transfer in') => {
+  const r = await db.query(`select save_wallet_transfer($1,$2,'LYD',$3,$4,$5,
+    '2026-12-27T23:29','note','Transfer out',$6,$7,$8,$9,$10) as pair`, [
+    source,target,amount,cash,toCash,title,cat,pair?.outgoing.transfer_id ?? null,
+    pair ? new Date(pair.outgoing.updated_at).toISOString() : null,
+    pair ? new Date(pair.incoming.updated_at).toISOString() : null,
+  ]);
+  return r.rows[0].pair;
+};
+await as(O, null, async () => {
+  await db.exec(`
+    insert into wallets(id,user_id,name,initial_balance,currency,color,icon,is_card) values
+      ('${source}','${O}','Source',1,'LYD','blue','Card',true),
+      ('${target}','${O}','Target',0,'LYD','blue','Card',true);
+    insert into expenses(user_id,wallet_id,category_id,amount,currency,title,date,expense_kind)
+      values ('${O}','${source}','${cat}',1,'LYD','ATM','2026-12-26','cash_withdrawal');
+  `);
+  await assert.rejects(transfer(false,1), /insufficient_compartment_balance/);
+  const pair = await transfer(true,1);
+  assert.equal(pair.outgoing.expense_kind,'cash_spend');
+  assert.equal(pair.incoming.income_kind,'cash');
+  assert.equal(pair.outgoing.transfer_id,pair.incoming.transfer_id);
+  await assert.rejects(transfer(true,1), /insufficient_compartment_balance/);
+  await assert.rejects(transfer(false,1,pair), /insufficient_compartment_balance/);
+  await rejects(transfer(true,0.25,pair,false,'x'.repeat(151)), 'second leg failure');
+  const edited = await transfer(true,0.5,pair,false);
+  assert.equal(edited.outgoing.id,pair.outgoing.id);
+  assert.equal(edited.incoming.id,pair.incoming.id);
+  assert.equal(edited.incoming.income_kind,'card');
+  assert.equal(edited.outgoing.amount,0.5);
+  assert.equal(edited.incoming.amount,0.5);
+  await assert.rejects(transfer(true,1,pair), /transfer_changed/);
+  await db.exec(`update wallets set is_card=false where id='${source}'`);
+  const cashPair = await transfer(false,0.5);
+  assert.equal(cashPair.outgoing.expense_kind,'cash_spend');
+});
+await as(V, 'viewer', () => rejects(transfer(true,0.5), 'viewer transfer'));
 console.log('sharing.check: all assertions passed');

@@ -337,14 +337,9 @@ function getBroadcastTable(message: unknown): RealtimeTable | null {
     : null;
 }
 
-/**
- * One movement of money, written as two rows.
- *
- * A same-currency wallet-to-wallet transfer and a currency exchange are the
- * same operation — the exchange simply has a rate other than 1, and an exchange
- * inside a single wallet has `fromWalletId === toWalletId`. Naming them
- * separately would mean two code paths that must stay in sync forever.
- */
+export type WalletTransferPair = { outgoing: Expense; incoming: Income };
+
+/** One movement of money, written as two rows. Only wallet transfers can be edited. */
 export interface TransferInput {
   fromWalletId: string;
   toWalletId: string;
@@ -517,7 +512,7 @@ interface AppContextProps {
     expenseKind?: ExpenseKind,
     externalSource?: string,
   ) => Promise<void>;
-  addTransfer: (t: TransferInput) => Promise<void>;
+  addTransfer: (t: TransferInput, previous?: WalletTransferPair) => Promise<void>;
   addExpenseLegs: (base: ExpenseLegBase, legs: ExpenseLeg[]) => Promise<void>;
   toggleExpenseRefund: (id: string, isRefunded: boolean) => Promise<void>;
   toggleExpenseDue: (id: string, isDue: boolean) => Promise<void>;
@@ -1579,13 +1574,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
    * raise a high-expense notification and would announce a 912 LYD exchange as
    * overspending, and neither of them can undo the other's row.
    */
-  const addTransfer = async (t: TransferInput) => {
+  const addTransfer = async (t: TransferInput, previous?: WalletTransferPair) => {
     if (!user) throw new Error("Unauthorized");
+    if (t.fromCurrency === t.toCurrency) {
+      if (t.fromAmount !== t.toAmount || (previous && !previous.outgoing.transferId)) {
+        throw new Error("invalid_transfer");
+      }
+      const { data, error } = await supabase.rpc("save_wallet_transfer", {
+        p_source: t.fromWalletId, p_destination: t.toWalletId,
+        p_currency: t.fromCurrency, p_amount: t.fromAmount,
+        p_from_cash: t.fromKind === "cash_spend", p_to_cash: t.toKind === "cash",
+        p_date: t.date, p_notes: t.notes || null, p_title_out: t.titleOut, p_title_in: t.titleIn,
+        p_category: previous ? null : await getOrCreateTransferCategory(),
+        p_transfer: previous?.outgoing.transferId ?? null,
+        p_out_version: previous?.outgoing.updatedAt.toISOString() ?? null,
+        p_in_version: previous?.incoming.updatedAt.toISOString() ?? null,
+      });
+      if (error) throw new Error(error.message);
+      const out = mapExpense(data.outgoing);
+      const incoming = mapIncome(data.incoming);
+      // Realtime may have delivered either row while awaiting the RPC.
+      setExpenses(rows => [out, ...rows.filter(r => r.id !== out.id)].sort((a,b) => b.date.localeCompare(a.date)));
+      setIncomes(rows => [incoming, ...rows.filter(r => r.id !== incoming.id)].sort((a,b) => b.date.localeCompare(a.date)));
+      return;
+    }
+    if (previous) throw new Error("invalid_transfer");
+    // Currency exchanges have separate amounts, a rate and optional receipts.
     const transferId = crypto.randomUUID();
-    // Both entry points — the wallet transfer form and the exchange tab — file
-    // their legs under one shared category, so the category filter keeps working
-    // as an escape hatch for finding movements. Resolved here rather than by
-    // each caller, which is how the two of them drifted apart before.
     const categoryId = t.categoryId ?? (await getOrCreateTransferCategory());
     const shared = {
       user_id: user.id,
